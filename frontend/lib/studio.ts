@@ -26,9 +26,7 @@ export function groupAntigravityModels(rawIds: string[]): Available[] {
     if (match) {
       set.add(match[2]);
     } else {
-      set.add("low");
-      set.add("medium");
-      set.add("high");
+      set.add("off");
     }
   }
   return Array.from(grouped.entries()).map(([model, set]) => ({
