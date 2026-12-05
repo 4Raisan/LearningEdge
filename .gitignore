@@ -10,3 +10,4 @@ output/
 .tmp-test/
 .tools/
 coverage/
+Releases/

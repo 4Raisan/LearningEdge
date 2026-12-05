@@ -34,7 +34,7 @@ The default note and video settings use Ollama running locally with the `qwen3:4
 ## Subscription-backed video authoring
 
 - In **Providers**, sign in to Codex, check available models, and choose a model and thinking level separately for notes, video, or knowledge chat. The desktop worker runs Codex CLI with ChatGPT sign-in for concept extraction, outline review and scene coverage. These stages send the lecture to OpenAI. Install Codex CLI and run `codex login` first.
-- **Antigravity Gemini 4 Hydrogen Low** works end-to-end in the desktop app (using Edge Neural TTS + programmatic SFX for narration and audio mixing), and also supports standalone script authoring and review through `scripts/hydrogen-video.py --script-only`. See [scene direction](docs/motion-authoring.md).
+- **Antigravity Gemini 4 Hydrogen Low** works end-to-end in the desktop app (using Edge Neural TTS + programmatic SFX for narration and audio mixing), and also supports standalone script authoring and review through `scripts/hydrogen-video.py --script-only`. See [scene direction](docs/motion-authoring.md). Antigravity models without effort variants (such as Orchestrator models) run with thinking set to `off`.
 
 ## Notes and provider connections
 
@@ -48,7 +48,7 @@ The **Local AI & hosted API** card accepts installed Ollama models and OpenAI-co
 
 - **Quick launch / dev setup.** Run `run.bat` (auto-provisions local Node/pnpm/FFmpeg if missing and builds or launches the desktop app) or run `pnpm tauri dev`.
 - **Windows installer (NSIS).** Run `pnpm tauri build --bundles nsis` to produce `LearningEdge_0.1.0_x64-setup.exe`.
-- **Portable Windows EXE.** Build `learningedge.exe` and `portable_launcher.exe` in release mode, ensure `ffmpeg`/`ffprobe` are on `PATH`, then run `python scripts/build-portable.py` to bundle and smoke-test `dist-portable/LearningEdge-Portable.exe`.
+- **Portable Windows EXE.** Build `learningedge.exe` and `portable_launcher.exe` in release mode, ensure `ffmpeg`/`ffprobe` are on `PATH`, then run `python scripts/build-portable.py` to pre-bundle `scripts/render-scene.mjs`, trim non-runtime modules, pack with Zstd long-distance matching, and smoke-test `dist-portable/LearningEdge-Portable.exe`. Local installer and portable artifacts can be staged under `Releases/` (gitignored).
 
 ## Repository layout
 
