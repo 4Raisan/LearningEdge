@@ -45,11 +45,33 @@ export function normalizeChoice(c: Choice): Choice {
   const match = c.model.trim().match(/^(.+)-(low|medium|high|xhigh)$/);
   const model = match ? match[1] : c.model.trim();
   const suffix = match ? match[2] : undefined;
-  const thinking =
-    c.thinking && c.thinking !== "off" && THINKING_ORDER.includes(c.thinking as (typeof THINKING_ORDER)[number])
+  const thinking = suffix
+    ? c.thinking && c.thinking !== "off" && THINKING_ORDER.includes(c.thinking as (typeof THINKING_ORDER)[number])
       ? c.thinking
-      : suffix ?? "low";
+      : suffix
+    : c.thinking && THINKING_ORDER.includes(c.thinking as (typeof THINKING_ORDER)[number])
+      ? c.thinking
+      : "off";
   return { ...c, model, thinking };
+}
+
+export function reconcileChoiceLevels(c: Choice, catalog: Available[]): Choice {
+  const norm = normalizeChoice(c);
+  const entry = catalog.find(
+    (m) =>
+      m.provider === norm.provider &&
+      m.model === norm.model &&
+      (m.endpoint ?? "") === (norm.endpoint ?? "")
+  );
+  if (!entry || entry.levels.length === 0 || entry.levels.includes(norm.thinking)) {
+    return norm;
+  }
+  const thinking = entry.levels.includes("low")
+    ? "low"
+    : entry.levels.includes("medium")
+      ? "medium"
+      : entry.levels[0];
+  return { ...norm, thinking };
 }
 
 export function preferences(): Preferences {
