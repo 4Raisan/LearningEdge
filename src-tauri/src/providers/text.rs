@@ -1046,21 +1046,25 @@ fn agy_json(system: &str, user_prompt: &str, cfg: &StageProviderConfig) -> Resul
     #[cfg(not(windows))]
     let mut cmd = Command::new("agy");
 
+    let mut args = vec![
+        "--disable-slash-commands".to_string(),
+        "--input-format".to_string(),
+        "stream-json".to_string(),
+        "--output-format".to_string(),
+        "stream-json".to_string(),
+        "--print-timeout".to_string(),
+        timeout_arg,
+        "--model".to_string(),
+        resolved_model.clone(),
+    ];
+    if let Some(cli_effort) = resolve_agy_cli_effort(&resolved_model) {
+        args.push("--effort".to_string());
+        args.push(cli_effort.to_string());
+    }
+
     let mut child = cmd
         .current_dir(dir.path())
-        .args([
-            "--disable-slash-commands",
-            "--input-format",
-            "stream-json",
-            "--output-format",
-            "stream-json",
-            "--print-timeout",
-            &timeout_arg,
-            "--model",
-            &resolved_model,
-            "--effort",
-            effort,
-        ])
+        .args(&args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
