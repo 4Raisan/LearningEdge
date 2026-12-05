@@ -36,7 +36,7 @@
    return m.provider===choice.provider&&m.model===choice.model&&(m.endpoint??"")===(choice.endpoint??"");
  }
  function choose(m:Available,thinking:string){choice={provider:m.provider,model:m.model,endpoint:m.endpoint,thinking};panel.hidePopover();trigger.focus()}
- const typed=$derived({model:query.trim(),provider:custom,endpoint:custom==="open_ai"||custom==="gemini"?localStorage.getItem("studio-endpoint")??undefined:undefined,levels:custom==="codex_cli"?["low","medium","high"]:custom==="antigravity"?["low","medium","high","xhigh"]:["off","low","medium","high"]});
+ const typed=$derived({model:query.trim(),provider:custom,endpoint:custom==="open_ai"||custom==="gemini"?localStorage.getItem("studio-endpoint")??undefined:undefined,levels:custom==="codex_cli"?["low","medium","high"]:custom==="antigravity"?["off","low","medium","high","xhigh"]:["off","low","medium","high"]});
 </script>
 {#snippet row(m:Available,group:string)}
  {@const idKey=group+identity(m)}
