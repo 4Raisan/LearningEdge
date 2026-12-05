@@ -71,7 +71,9 @@ async fn handle_pipeline_job(
                 None,
             )
             .await;
-            Err(err.into())
+            // Stage-level retries already ran inside providers::text::retry_with_backoff;
+            // returning Ok stops Apalis from retrying a failed run 25 times in the background.
+            Ok(())
         }
     }
 }
@@ -96,12 +98,45 @@ pub async fn enqueue_pipeline_job(
     Ok(())
 }
 
+pub async fn recover_stale_jobs(pool: &SqlitePool) -> Result<u64> {
+    let res = sqlx::query(
+        r#"
+        UPDATE Jobs
+        SET status = 'Pending',
+            lock_at = NULL,
+            lock_by = NULL
+        WHERE status = 'Running'
+          AND (
+            lock_by IS NULL
+            OR lock_by NOT IN (
+              SELECT id FROM Workers WHERE strftime('%s', 'now') - last_seen <= 20
+            )
+          )
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    let _ = sqlx::query(
+        "DELETE FROM Workers WHERE strftime('%s', 'now') - last_seen > 60",
+    )
+    .execute(pool)
+    .await;
+
+    Ok(res.rows_affected())
+}
+
 pub fn spawn_pipeline_worker(
     pool: SqlitePool,
     tools: ToolPaths,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         loop {
+            match recover_stale_jobs(&pool).await {
+                Ok(n) if n > 0 => info!("Recovered {n} orphaned pipeline job(s) on startup"),
+                Ok(_) => {}
+                Err(e) => warn!("Failed to recover orphaned pipeline jobs: {e}"),
+            }
             let worker_id = format!("learningedge-pipeline-worker-{}", uuid::Uuid::new_v4());
             let backend = create_storage(&pool).poll_with_interval(Duration::from_millis(120));
             let ctx_data = WorkerContextData {
