@@ -934,6 +934,17 @@ pub(crate) fn resolve_agy_cli_effort(resolved_model: &str) -> Option<&'static st
     }
 }
 
+pub(crate) fn classify_agy_exit_message(msg: String) -> ProviderError {
+    if msg.to_ascii_lowercase().contains("invalid model selection") {
+        ProviderError::Fatal(msg)
+    } else {
+        ProviderError::Transient {
+            status: None,
+            message: msg,
+        }
+    }
+}
+
 fn extract_agy_stream_response(stdout: &str) -> Result<String, ProviderError> {
     let mut last_result: Option<Value> = None;
     for line in stdout.lines() {
@@ -1127,15 +1138,13 @@ fn agy_json(system: &str, user_prompt: &str, cfg: &StageProviderConfig) -> Resul
     let stdout = String::from_utf8_lossy(&stdout_bytes);
     let stderr = String::from_utf8_lossy(&stderr_bytes);
     if !status.success() {
-        return Err(ProviderError::Transient {
-            status: None,
-            message: format!(
-                "Antigravity CLI exited with {}: {} {}",
-                status,
-                stderr.trim(),
-                stdout.trim()
-            ),
-        });
+        let msg = format!(
+            "Antigravity CLI exited with {}: {} {}",
+            status,
+            stderr.trim(),
+            stdout.trim()
+        );
+        return Err(classify_agy_exit_message(msg));
     }
     if let Some(e) = stdin_error {
         return Err(ProviderError::Transient {
