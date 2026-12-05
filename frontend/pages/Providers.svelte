@@ -1,7 +1,7 @@
 <script lang="ts">
  import {onMount} from "svelte";
  import {invokeTauri} from "../lib/tauriApi";
- import {groupAntigravityModels,normalizeChoice,type Available,type Choice,type Preferences} from "../lib/studio";
+ import {groupAntigravityModels,reconcileChoiceLevels,type Available,type Choice,type Preferences} from "../lib/studio";
  import {catalog,standalone} from "../lib/catalog";
  import {verified} from "../lib/verified";
  import ModelPicker from "../lib/components/ModelPicker.svelte";
@@ -59,10 +59,15 @@
       standalone.set(rawAgy);
       const grouped=groupAntigravityModels(rawAgy);
       save([...models.filter(m=>m.provider!=="antigravity"),...grouped]);
-      const normVideo=normalizeChoice(settings.video);
-      const normNotes=normalizeChoice(settings.notes);
-      if(normVideo.model!==settings.video.model||normNotes.model!==settings.notes.model){
-        settings={...settings,video:normVideo,notes:normNotes};
+      const nextVideo=reconcileChoiceLevels(settings.video,grouped);
+      const nextNotes=reconcileChoiceLevels(settings.notes,grouped);
+      const nextKnowledge=reconcileChoiceLevels(settings.knowledge,grouped);
+      if(
+        nextVideo.model!==settings.video.model||nextVideo.thinking!==settings.video.thinking||
+        nextNotes.model!==settings.notes.model||nextNotes.thinking!==settings.notes.thinking||
+        nextKnowledge.model!==settings.knowledge.model||nextKnowledge.thinking!==settings.knowledge.thinking
+      ){
+        settings={...settings,video:nextVideo,notes:nextNotes,knowledge:nextKnowledge};
       }
       return;
     }
