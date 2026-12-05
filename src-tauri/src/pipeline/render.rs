@@ -61,11 +61,13 @@ pub fn paginate_scenes_with_konva(
     });
     std::fs::write(&in_path, serde_json::to_string_pretty(&payload)?)?;
 
-    let script_path = tools.project_root.join("scripts").join("render-scene.ts");
-    let output = Command::new(&tools.node)
-        .current_dir(&tools.project_root)
-        .arg(&tools.tsx_cli)
-        .arg(&script_path)
+    let mut cmd = Command::new(&tools.node);
+    cmd.current_dir(&tools.project_root);
+    if tools.use_tsx {
+        cmd.arg(&tools.tsx_cli);
+    }
+    let output = cmd
+        .arg(&tools.render_script)
         .arg("--mode")
         .arg("paginate")
         .arg("--input")
@@ -630,12 +632,12 @@ async fn run_konva_scene_export(
     let tools_c = tools.clone();
     let job_path_c = job_path.clone();
     let out = tokio::task::spawn_blocking(move || {
-        let script = tools_c.project_root.join("scripts").join("render-scene.ts");
-        Command::new(&tools_c.node)
-            .current_dir(&tools_c.project_root)
-            .arg("--expose-gc")
-            .arg(&tools_c.tsx_cli)
-            .arg(&script)
+        let mut cmd = Command::new(&tools_c.node);
+        cmd.current_dir(&tools_c.project_root).arg("--expose-gc");
+        if tools_c.use_tsx {
+            cmd.arg(&tools_c.tsx_cli);
+        }
+        cmd.arg(&tools_c.render_script)
             .arg("--mode")
             .arg("render")
             .arg("--input")
