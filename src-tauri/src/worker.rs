@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use std::path::PathBuf;
 use std::time::Duration;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 use crate::db;
 use crate::kg;
@@ -77,7 +77,11 @@ async fn handle_pipeline_job(
 }
 
 pub fn create_storage(pool: &SqlitePool) -> SqliteStorage<PipelineJob> {
-    SqliteStorage::new(pool)
+    let config = apalis_sqlite::Config::default()
+        .queue(std::any::type_name::<PipelineJob>())
+        .heartbeat_interval(Duration::from_secs(10))
+        .missed_heartbeats(2);
+    SqliteStorage::new(pool).with_config(config)
 }
 
 pub async fn enqueue_pipeline_job(
@@ -96,19 +100,32 @@ pub fn spawn_pipeline_worker(
     pool: SqlitePool,
     tools: ToolPaths,
 ) -> tokio::task::JoinHandle<()> {
-    let backend = create_storage(&pool).poll_with_interval(Duration::from_millis(120));
-    let ctx_data = WorkerContextData { pool, tools };
-    let worker = WorkerBuilder::new("learningedge-pipeline-worker")
-        .backend(backend)
-        .data(ctx_data)
-        .on_event(|_ctx, ev| {
-            tracing::debug!("Apalis worker event: {:?}", ev);
-        })
-        .build(handle_pipeline_job);
-
     tokio::spawn(async move {
-        if let Err(err) = worker.run().await {
-            error!("Apalis pipeline worker stopped with error: {err}");
+        loop {
+            let worker_id = format!("learningedge-pipeline-worker-{}", uuid::Uuid::new_v4());
+            let backend = create_storage(&pool).poll_with_interval(Duration::from_millis(120));
+            let ctx_data = WorkerContextData {
+                pool: pool.clone(),
+                tools: tools.clone(),
+            };
+            let worker = WorkerBuilder::new(worker_id.clone())
+                .backend(backend)
+                .data(ctx_data)
+                .on_event(|_ctx, ev| {
+                    tracing::debug!("Apalis worker event: {:?}", ev);
+                })
+                .build(handle_pipeline_job);
+
+            info!("Starting Apalis pipeline worker {worker_id}");
+            match worker.run().await {
+                Ok(()) => {
+                    warn!("Apalis pipeline worker {worker_id} exited cleanly; restarting in 2s");
+                }
+                Err(err) => {
+                    error!("Apalis pipeline worker {worker_id} stopped with error: {err}; restarting in 2s");
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
         }
     })
 }
