@@ -1071,15 +1071,6 @@ fn agy_json(system: &str, user_prompt: &str, cfg: &StageProviderConfig) -> Resul
         .spawn()
         .map_err(|e| ProviderError::Fatal(format!("Antigravity CLI: {e}")))?;
 
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(ndjson_line.as_bytes())
-            .map_err(|e| ProviderError::Transient {
-                status: None,
-                message: format!("Antigravity CLI stdin write failed: {e}"),
-            })?;
-    }
-
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
     let stdout_handle = std::thread::spawn(move || -> Vec<u8> {
@@ -1096,6 +1087,14 @@ fn agy_json(system: &str, user_prompt: &str, cfg: &StageProviderConfig) -> Resul
         }
         buf
     });
+
+    // If the CLI rejects its arguments it exits before reading stdin, and the
+    // write fails with a broken pipe (os error 109 on Windows). Keep that error
+    // aside so the CLI's own exit message is reported instead.
+    let stdin_error = child
+        .stdin
+        .take()
+        .and_then(|mut stdin| stdin.write_all(ndjson_line.as_bytes()).err());
 
     let deadline = Instant::now() + Duration::from_secs(timeout_secs);
     let status = loop {
@@ -1136,6 +1135,12 @@ fn agy_json(system: &str, user_prompt: &str, cfg: &StageProviderConfig) -> Resul
                 stderr.trim(),
                 stdout.trim()
             ),
+        });
+    }
+    if let Some(e) = stdin_error {
+        return Err(ProviderError::Transient {
+            status: None,
+            message: format!("Antigravity CLI stdin write failed: {e}"),
         });
     }
     let response_text = extract_agy_stream_response(&stdout)?;
