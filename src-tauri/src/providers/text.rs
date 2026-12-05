@@ -1767,9 +1767,21 @@ impl TextStageProvider for GeminiProvider {
 
 #[cfg(test)]
 mod agy_resolution_tests {
-    use super::{compact_plan_for_coverage, extract_agy_stream_response, resolve_agy_model_id};
+    use super::{
+        classify_agy_exit_message, compact_plan_for_coverage, extract_agy_stream_response,
+        resolve_agy_cli_effort, resolve_agy_model_id,
+    };
     use crate::models::{SceneItem, ScenePlan, SceneSpec, SceneTemplate, SceneVisual};
     use crate::providers::ProviderError;
+
+    #[test]
+    fn resolves_agy_cli_effort_only_for_effort_variants() {
+        assert_eq!(resolve_agy_cli_effort("gemini-pro-orchestrator-neon"), None);
+        assert_eq!(resolve_agy_cli_effort("gemini-pro-orchestrator"), None);
+        assert_eq!(resolve_agy_cli_effort("gemini-4-hydrogen-low"), Some("low"));
+        assert_eq!(resolve_agy_cli_effort("gemini-4-neon-xhigh"), Some("xhigh"));
+        assert_eq!(resolve_agy_cli_effort("gpt-oss-120b-medium"), Some("medium"));
+    }
 
     #[test]
     fn resolves_agy_base_model_and_effort_variants() {
@@ -1783,6 +1795,7 @@ mod agy_resolution_tests {
             "gemini-4-neon-high",
             "gemini-4-neon-xhigh",
             "gemini-pro-orchestrator",
+            "gemini-pro-orchestrator-neon",
             "gpt-oss-120b-medium",
         ]
         .into_iter()
@@ -1806,9 +1819,26 @@ mod agy_resolution_tests {
             "gemini-pro-orchestrator"
         );
         assert_eq!(
+            resolve_agy_model_id("gemini-pro-orchestrator-neon", "high", &known),
+            "gemini-pro-orchestrator-neon"
+        );
+        assert_eq!(
             resolve_agy_model_id("gpt-oss-120b", "low", &known),
             "gpt-oss-120b-medium"
         );
+    }
+
+    #[test]
+    fn classifies_invalid_model_selection_as_fatal() {
+        let fatal = classify_agy_exit_message(
+            "Antigravity CLI exited with exit code: 1: error: invalid model selection".to_string(),
+        );
+        assert!(matches!(fatal, ProviderError::Fatal(_)));
+
+        let transient = classify_agy_exit_message(
+            "Antigravity CLI exited with exit code: 1: network reset".to_string(),
+        );
+        assert!(matches!(transient, ProviderError::Transient { .. }));
     }
 
     #[test]
