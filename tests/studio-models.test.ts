@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { groupAntigravityModels, normalizeChoice } from "../frontend/lib/studio";
+import {
+  groupAntigravityModels,
+  normalizeChoice,
+  reconcileChoiceLevels,
+} from "../frontend/lib/studio";
 
 const AGY_27_MODELS = [
   "gemini-4-neon-high",
@@ -40,7 +44,10 @@ describe("Antigravity base model grouping & choice normalization", () => {
     expect(hydrogen?.levels).toEqual(["low", "medium", "high", "xhigh"]);
 
     const orchestrator = grouped.find((m) => m.model === "gemini-pro-orchestrator");
-    expect(orchestrator?.levels).toEqual(["low", "medium", "high"]);
+    expect(orchestrator?.levels).toEqual(["off"]);
+
+    const orchestratorNeon = grouped.find((m) => m.model === "gemini-pro-orchestrator-neon");
+    expect(orchestratorNeon?.levels).toEqual(["off"]);
 
     const gptOss = grouped.find((m) => m.model === "gpt-oss-120b");
     expect(gptOss?.levels).toEqual(["medium"]);
@@ -69,6 +76,67 @@ describe("Antigravity base model grouping & choice normalization", () => {
       provider: "antigravity",
       model: "gemini-4-hydrogen",
       thinking: "low",
+    });
+
+    expect(
+      normalizeChoice({
+        provider: "antigravity",
+        model: "gemini-pro-orchestrator-neon",
+        thinking: "off",
+      })
+    ).toEqual({
+      provider: "antigravity",
+      model: "gemini-pro-orchestrator-neon",
+      thinking: "off",
+    });
+  });
+
+  it("reconciles saved thinking levels against discovered model catalog", () => {
+    const grouped = groupAntigravityModels(AGY_27_MODELS);
+
+    expect(
+      reconcileChoiceLevels(
+        {
+          provider: "antigravity",
+          model: "gemini-pro-orchestrator-neon",
+          thinking: "high",
+        },
+        grouped
+      )
+    ).toEqual({
+      provider: "antigravity",
+      model: "gemini-pro-orchestrator-neon",
+      thinking: "off",
+    });
+
+    expect(
+      reconcileChoiceLevels(
+        {
+          provider: "antigravity",
+          model: "gemini-4-hydrogen",
+          thinking: "high",
+        },
+        grouped
+      )
+    ).toEqual({
+      provider: "antigravity",
+      model: "gemini-4-hydrogen",
+      thinking: "high",
+    });
+
+    expect(
+      reconcileChoiceLevels(
+        {
+          provider: "antigravity",
+          model: "gpt-oss-120b",
+          thinking: "high",
+        },
+        grouped
+      )
+    ).toEqual({
+      provider: "antigravity",
+      model: "gpt-oss-120b",
+      thinking: "medium",
     });
   });
 });
