@@ -18,7 +18,49 @@ ROOT = Path(__file__).resolve().parent.parent
 APP_EXE = ROOT / "src-tauri" / "target" / "release" / "learningedge.exe"
 LAUNCHER_EXE = ROOT / "src-tauri" / "target" / "release" / "portable_launcher.exe"
 OUT_EXE = ROOT / "dist-portable" / "LearningEdge-Portable.exe"
-MAGIC = b"LEPORT01"
+MAGIC_GZ = b"LEPORT01"
+MAGIC_ZSTD = b"LEPORT02"
+
+
+def find_esbuild() -> Path:
+    patterns = [
+        "node_modules/.pnpm/esbuild@*/node_modules/@esbuild/*/esbuild.exe",
+        "node_modules/.pnpm/@esbuild+win32-x64@*/node_modules/@esbuild/win32-x64/esbuild.exe",
+    ]
+    for pat in patterns:
+        for match in sorted(ROOT.glob(pat)):
+            if match.is_file():
+                return match
+    for cand in [
+        ROOT / "node_modules" / ".bin" / "esbuild.cmd",
+        ROOT / "node_modules" / ".bin" / "esbuild",
+    ]:
+        if cand.is_file():
+            return cand
+    found = shutil.which("esbuild")
+    if found:
+        return Path(found)
+    raise FileNotFoundError("Could not locate esbuild binary under node_modules")
+
+
+def bundle_render_script(out_mjs: Path) -> None:
+    esbuild = find_esbuild()
+    out_mjs.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.check_call(
+        [
+            str(esbuild),
+            str(ROOT / "scripts" / "render-scene.ts"),
+            "--bundle",
+            "--platform=node",
+            "--format=esm",
+            "--minify",
+            "--external:konva",
+            "--external:konva/*",
+            "--external:@napi-rs/canvas",
+            f"--outfile={out_mjs}",
+        ],
+        cwd=ROOT,
+    )
 
 def find_real_node() -> Path:
     raw = subprocess.check_output(
@@ -44,13 +86,34 @@ def copy_node_runtime(stage_nm: Path) -> None:
     visited_real: set[Path] = set()
     copied_names: set[str] = set()
     queue: list[tuple[str, Path]] = [
-        ("tsx", root_nm / "tsx"),
         ("konva", root_nm / "konva"),
         ("@napi-rs/canvas", root_nm / "@napi-rs" / "canvas"),
     ]
 
-    def ignore_junk(_dir: str, names: list[str]) -> set[str]:
-        return {n for n in names if n in (".bin", ".cache")}
+    skip_dirs = {
+        ".bin",
+        ".cache",
+        "test",
+        "tests",
+        "__tests__",
+        "docs",
+        "example",
+        "examples",
+    }
+    skip_names = {"LICENSE", "LICENSE.txt", "CHANGELOG", "CHANGELOG.md"}
+    skip_suffixes = (".d.ts", ".d.mts", ".d.cts", ".map", ".md", ".ts")
+
+    def ignore_junk(cur_dir: str, names: list[str]) -> set[str]:
+        cur = Path(cur_dir)
+        ignored: set[str] = set()
+        for n in names:
+            if n in skip_dirs or n in skip_names:
+                ignored.add(n)
+                continue
+            p = cur / n
+            if p.is_file() and n.endswith(skip_suffixes):
+                ignored.add(n)
+        return ignored
 
     while queue:
         pkg_name, candidate = queue.pop(0)
@@ -136,8 +199,7 @@ def smoke_test(staged: Path) -> None:
         subprocess.check_call(
             [
                 str(staged / "node.exe"),
-                str(staged / "node_modules" / "tsx" / "dist" / "cli.mjs"),
-                str(staged / "scripts" / "render-scene.ts"),
+                str(staged / "scripts" / "render-scene.mjs"),
                 "--mode",
                 "paginate",
                 "--input",
@@ -155,30 +217,68 @@ def smoke_test(staged: Path) -> None:
     print("Smoke tests passed.")
 
 
+def write_entries(staged: Path, files: list[Path], out_stream) -> None:
+    for path in files:
+        rel = path.relative_to(staged).as_posix().encode("utf-8")
+        size = path.stat().st_size
+        out_stream.write(struct.pack("<I", len(rel)))
+        out_stream.write(rel)
+        out_stream.write(struct.pack("<Q", size))
+        with open(path, "rb") as src:
+            shutil.copyfileobj(src, out_stream, 1024 * 1024)
+
+
 def pack_portable(staged: Path, out_exe: Path) -> None:
     out_exe.parent.mkdir(parents=True, exist_ok=True)
-    files = sorted(p for p in staged.rglob("*") if p.is_file())
+    # Keep ffmpeg.exe and ffprobe.exe adjacent at the start for LDM deduplication.
+    priority = {"ffmpeg.exe": 0, "ffprobe.exe": 1}
+    files = sorted(
+        (p for p in staged.rglob("*") if p.is_file()),
+        key=lambda p: (
+            priority.get(p.relative_to(staged).as_posix(), 2),
+            p.relative_to(staged).as_posix(),
+        ),
+    )
     total_raw = sum(f.stat().st_size for f in files)
     print(f"Packing {len(files)} files ({total_raw / (1024 * 1024):.1f} MiB raw)...")
 
-    with tempfile.NamedTemporaryFile(delete=False, suffix=".payload.gz") as tmp_gz:
-        tmp_gz_path = Path(tmp_gz.name)
+    try:
+        from compression import zstd  # Python 3.14+ stdlib
+    except ImportError:
+        zstd = None
+
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".payload") as tmp_payload:
+        tmp_payload_path = Path(tmp_payload.name)
 
     try:
-        with open(tmp_gz_path, "wb") as raw_f:
-            with gzip.GzipFile(fileobj=raw_f, mode="wb", compresslevel=6, mtime=0) as gz:
-                for path in files:
-                    rel = path.relative_to(staged).as_posix().encode("utf-8")
-                    size = path.stat().st_size
-                    gz.write(struct.pack("<I", len(rel)))
-                    gz.write(rel)
-                    gz.write(struct.pack("<Q", size))
-                    with open(path, "rb") as src:
-                        shutil.copyfileobj(src, gz, 1024 * 1024)
+        if zstd is not None:
+            codec_name = "zstd"
+            magic = MAGIC_ZSTD
+            base_opts = {
+                zstd.CompressionParameter.compression_level: 12,
+                zstd.CompressionParameter.enable_long_distance_matching: 1,
+                zstd.CompressionParameter.window_log: 28,
+            }
+            try:
+                opts = {
+                    **base_opts,
+                    zstd.CompressionParameter.nb_workers: min(os.cpu_count() or 4, 8),
+                }
+                with zstd.open(tmp_payload_path, mode="wb", options=opts) as zf:
+                    write_entries(staged, files, zf)
+            except (TypeError, ValueError):
+                with zstd.open(tmp_payload_path, mode="wb", options=base_opts) as zf:
+                    write_entries(staged, files, zf)
+        else:
+            codec_name = "gzip"
+            magic = MAGIC_GZ
+            with open(tmp_payload_path, "wb") as raw_f:
+                with gzip.GzipFile(fileobj=raw_f, mode="wb", compresslevel=9, mtime=0) as gz:
+                    write_entries(staged, files, gz)
 
-        payload_len = tmp_gz_path.stat().st_size
+        payload_len = tmp_payload_path.stat().st_size
         h = hashlib.sha256()
-        with open(tmp_gz_path, "rb") as rf:
+        with open(tmp_payload_path, "rb") as rf:
             for chunk in iter(lambda: rf.read(1024 * 1024), b""):
                 h.update(chunk)
         tag = h.hexdigest()[:16].encode("ascii")
@@ -186,19 +286,20 @@ def pack_portable(staged: Path, out_exe: Path) -> None:
         with open(out_exe, "wb") as out_f:
             with open(LAUNCHER_EXE, "rb") as lf:
                 shutil.copyfileobj(lf, out_f, 1024 * 1024)
-            with open(tmp_gz_path, "rb") as pf:
+            with open(tmp_payload_path, "rb") as pf:
                 shutil.copyfileobj(pf, out_f, 1024 * 1024)
             out_f.write(struct.pack("<Q", payload_len))
             out_f.write(tag)
-            out_f.write(MAGIC)
+            out_f.write(magic)
 
         final_size = out_exe.stat().st_size
         print(
-            f"Built {out_exe} | size={final_size / (1024 * 1024):.1f} MiB "
+            f"Built {out_exe} | codec={codec_name} | payload={payload_len / (1024 * 1024):.1f} MiB "
+            f"| size={final_size / (1024 * 1024):.1f} MiB "
             f"| tag={tag.decode('ascii')} | files={len(files)}"
         )
     finally:
-        tmp_gz_path.unlink(missing_ok=True)
+        tmp_payload_path.unlink(missing_ok=True)
 
 
 def main() -> int:
@@ -219,13 +320,11 @@ def main() -> int:
         shutil.copy2(ffprobe, staged / "ffprobe.exe")
         shutil.copy2(real_node, staged / "node.exe")
 
-        (staged / "scripts").mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ROOT / "scripts" / "render-scene.ts", staged / "scripts" / "render-scene.ts")
-        shutil.copy2(ROOT / "package.json", staged / "package.json")
-        shutil.copy2(ROOT / "tsconfig.json", staged / "tsconfig.json")
-        shutil.copytree(ROOT / "frontend" / "lib" / "renderer", staged / "frontend" / "lib" / "renderer")
+        print("Pre-bundling scripts/render-scene.ts -> scripts/render-scene.mjs...")
+        bundle_render_script(staged / "scripts" / "render-scene.mjs")
+        (staged / "package.json").write_text('{"type":"module"}\n', encoding="utf-8")
 
-        print("Staging Node runtime modules...")
+        print("Staging trimmed Node runtime modules...")
         copy_node_runtime(staged / "node_modules")
         smoke_test(staged)
         pack_portable(staged, OUT_EXE)
