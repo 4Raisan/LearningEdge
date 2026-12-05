@@ -919,6 +919,21 @@ pub(crate) fn resolve_agy_model_id(raw_model: &str, effort: &str, known_models: 
     trimmed.to_string()
 }
 
+pub(crate) fn resolve_agy_cli_effort(resolved_model: &str) -> Option<&'static str> {
+    let trimmed = resolved_model.trim();
+    if trimmed.ends_with("-xhigh") {
+        Some("xhigh")
+    } else if trimmed.ends_with("-high") {
+        Some("high")
+    } else if trimmed.ends_with("-medium") {
+        Some("medium")
+    } else if trimmed.ends_with("-low") {
+        Some("low")
+    } else {
+        None
+    }
+}
+
 fn extract_agy_stream_response(stdout: &str) -> Result<String, ProviderError> {
     let mut last_result: Option<Value> = None;
     for line in stdout.lines() {
