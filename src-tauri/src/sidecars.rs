@@ -8,6 +8,8 @@ pub struct ToolPaths {
     pub whisper_cli: Option<PathBuf>,
     pub node: PathBuf,
     pub tsx_cli: PathBuf,
+    pub render_script: PathBuf,
+    pub use_tsx: bool,
     pub project_root: PathBuf,
 }
 
@@ -64,17 +66,29 @@ fn find_sidecar(base_name: &str, env_var: &str) -> Option<PathBuf> {
     find_in_path(base_name)
 }
 
+fn find_render_script(root: &Path) -> Option<(PathBuf, bool)> {
+    let mjs = root.join("scripts").join("render-scene.mjs");
+    if mjs.is_file() {
+        return Some((mjs, false));
+    }
+    let ts = root.join("scripts").join("render-scene.ts");
+    if ts.is_file() {
+        return Some((ts, true));
+    }
+    None
+}
+
 pub fn discover_project_root() -> Result<PathBuf> {
     if let Ok(explicit) = std::env::var("LEARNINGEDGE_ROOT") {
         let p = PathBuf::from(explicit);
-        if p.join("scripts").join("render-scene.ts").is_file() {
+        if find_render_script(&p).is_some() {
             return Ok(p);
         }
     }
 
     let mut cur = std::env::current_dir()?;
     for _ in 0..6 {
-        if cur.join("scripts").join("render-scene.ts").is_file() {
+        if find_render_script(&cur).is_some() {
             return Ok(cur);
         }
         if !cur.pop() {
@@ -84,13 +98,13 @@ pub fn discover_project_root() -> Result<PathBuf> {
 
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     if let Some(parent) = manifest_dir.parent() {
-        if parent.join("scripts").join("render-scene.ts").is_file() {
+        if find_render_script(parent).is_some() {
             return Ok(parent.to_path_buf());
         }
     }
 
     Err(anyhow!(
-        "Could not locate LearningEdge project root containing scripts/render-scene.ts"
+        "Could not locate LearningEdge project root containing scripts/render-scene.mjs or scripts/render-scene.ts"
     ))
 }
 
@@ -100,6 +114,13 @@ pub fn resolve_tools(project_root: Option<&Path>) -> Result<ToolPaths> {
         None => discover_project_root()?,
     };
 
+    let (render_script, use_tsx) = find_render_script(&root).ok_or_else(|| {
+        anyhow!(
+            "Render script missing under {} (expected scripts/render-scene.mjs or scripts/render-scene.ts)",
+            root.display()
+        )
+    })?;
+
     let ffmpeg = find_sidecar("ffmpeg", "LEARNINGEDGE_FFMPEG_PATH")
         .ok_or_else(|| anyhow!("ffmpeg executable not found in sidecars or PATH"))?;
     let ffprobe = find_sidecar("ffprobe", "LEARNINGEDGE_FFPROBE_PATH")
@@ -108,13 +129,18 @@ pub fn resolve_tools(project_root: Option<&Path>) -> Result<ToolPaths> {
 
     let node = find_sidecar("node", "LEARNINGEDGE_NODE_PATH")
         .ok_or_else(|| anyhow!("node executable not found on PATH"))?;
-    let tsx_cli = root.join("node_modules").join("tsx").join("dist").join("cli.mjs");
-    if !tsx_cli.is_file() {
-        return Err(anyhow!(
-            "tsx CLI missing at {} — run pnpm install first",
-            tsx_cli.display()
-        ));
-    }
+    let tsx_cli = if use_tsx {
+        let cli = root.join("node_modules").join("tsx").join("dist").join("cli.mjs");
+        if !cli.is_file() {
+            return Err(anyhow!(
+                "tsx CLI missing at {} — run pnpm install first",
+                cli.display()
+            ));
+        }
+        cli
+    } else {
+        PathBuf::new()
+    };
 
     Ok(ToolPaths {
         ffmpeg,
@@ -122,6 +148,8 @@ pub fn resolve_tools(project_root: Option<&Path>) -> Result<ToolPaths> {
         whisper_cli,
         node,
         tsx_cli,
+        render_script,
+        use_tsx,
         project_root: root,
     })
 }
@@ -141,4 +169,28 @@ pub fn find_edge_tts_cmd() -> Option<(PathBuf, Vec<String>)> {
         return Some((py, vec!["-m".to_string(), "edge_tts".to_string()]));
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::find_render_script;
+
+    #[test]
+    fn find_render_script_prefers_bundled_mjs_over_ts() {
+        let dir = tempfile::tempdir().unwrap();
+        let scripts = dir.path().join("scripts");
+        std::fs::create_dir_all(&scripts).unwrap();
+
+        let ts_path = scripts.join("render-scene.ts");
+        std::fs::write(&ts_path, "// ts").unwrap();
+        let (found_ts, use_tsx_ts) = find_render_script(dir.path()).expect("should find ts");
+        assert_eq!(found_ts, ts_path);
+        assert!(use_tsx_ts);
+
+        let mjs_path = scripts.join("render-scene.mjs");
+        std::fs::write(&mjs_path, "// mjs").unwrap();
+        let (found_mjs, use_tsx_mjs) = find_render_script(dir.path()).expect("should find mjs");
+        assert_eq!(found_mjs, mjs_path);
+        assert!(!use_tsx_mjs);
+    }
 }
