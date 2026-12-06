@@ -25,13 +25,50 @@ pub async fn studio_verify(choice:Choice)->Result<(),String>{
     if result["available"]!=true {return Err("Model did not return the required structured response.".into())}
     Ok(())
 }
+fn run_agy_models_raw() -> Result<Vec<(String, String)>, String> {
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut command = Command::new("cmd.exe");
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000).args(["/d", "/c", "agy", "models"]);
+        command
+    };
+    #[cfg(not(windows))]
+    let mut cmd = {
+        let mut command = Command::new("agy");
+        command.arg("models");
+        command
+    };
+    let out = cmd.output().map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err("Antigravity model discovery failed".into());
+    }
+    let items: Vec<(String, String)> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            if let Some((id, label)) = trimmed.split_once('\t') {
+                let id = id.trim();
+                let label = label.trim();
+                if id.is_empty() {
+                    return None;
+                }
+                Some((id.to_owned(), label.to_owned()))
+            } else {
+                None
+            }
+        })
+        .collect();
+    Ok(items)
+}
+
 #[tauri::command]
 pub async fn antigravity_status()->Result<bool,String>{
     tokio::task::spawn_blocking(||{
-        let mut cmd=Command::new("agy");
-        #[cfg(windows)] {use std::os::windows::process::CommandExt;cmd.creation_flags(0x08000000);}
-        let out=cmd.arg("models").output().map_err(|e|e.to_string())?;
-        Ok(out.status.success() && String::from_utf8_lossy(&out.stdout).to_lowercase().contains("gemini-4-hydrogen-low"))
+        Ok(run_agy_models_raw().is_ok_and(|items| !items.is_empty()))
     }).await.map_err(|e|e.to_string())?
 }
 #[tauri::command]
@@ -47,11 +84,13 @@ pub async fn hosted_models(endpoint:String)->Result<Vec<String>,String>{
 #[tauri::command]
 pub async fn agy_models()->Result<Vec<String>,String>{
     tokio::task::spawn_blocking(||{
-        let mut cmd=Command::new("agy");
-        #[cfg(windows)] {use std::os::windows::process::CommandExt;cmd.creation_flags(0x08000000);}
-        let out=cmd.arg("models").output().map_err(|e|e.to_string())?;
-        if !out.status.success(){return Err("Antigravity model discovery failed".into())}
-        Ok(String::from_utf8_lossy(&out.stdout).lines().filter_map(|line|line.split_once('\t').map(|(id,_)|id.trim().to_owned())).collect())
+        let items = run_agy_models_raw()?;
+        let ids: Vec<String> = items.iter().map(|(id, _)| id.clone()).collect();
+        crate::providers::text::update_agy_models_cache(ids);
+        Ok(items
+            .into_iter()
+            .map(|(id, label)| if label.is_empty() { id } else { format!("{id}\t{label}") })
+            .collect())
     }).await.map_err(|e|e.to_string())?
 }
 pub fn markdown(notes:&VerifiedNotes)->String {

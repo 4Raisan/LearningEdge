@@ -840,6 +840,16 @@ fn extract_json_object(raw: &str) -> anyhow::Result<Value> {
 
 static AGY_MODELS_CACHE: OnceLock<Mutex<Option<Vec<String>>>> = OnceLock::new();
 
+pub(crate) fn update_agy_models_cache(models: Vec<String>) {
+    if models.is_empty() {
+        return;
+    }
+    let cache = AGY_MODELS_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some(models);
+    }
+}
+
 fn discover_agy_models_sync() -> Vec<String> {
     let cache = AGY_MODELS_CACHE.get_or_init(|| Mutex::new(None));
     if let Ok(guard) = cache.lock() {
