@@ -263,6 +263,7 @@ fn run() -> io::Result<()> {
     let mut cmd = Command::new(&app_exe);
     cmd.current_dir(&cache_dir)
         .args(std::env::args_os().skip(1))
+        .env("LEARNINGEDGE_PORTABLE", "1")
         .env("LEARNINGEDGE_ROOT", &cache_dir)
         .env("LEARNINGEDGE_FFMPEG_PATH", cache_dir.join("ffmpeg.exe"))
         .env("LEARNINGEDGE_FFPROBE_PATH", cache_dir.join("ffprobe.exe"))
