@@ -1,7 +1,7 @@
 <script lang="ts">
  import {onMount} from "svelte";
  import {invokeTauri} from "../lib/tauriApi";
- import {groupAntigravityModels,reconcileChoiceLevels,type Available,type Choice,type Preferences} from "../lib/studio";
+ import {groupAntigravityModels,reconcileChoiceLevels,restoreVerifiedModels,type Available,type Choice,type Preferences} from "../lib/studio";
  import {catalog,standalone} from "../lib/catalog";
  import {verified} from "../lib/verified";
  import ModelPicker from "../lib/components/ModelPicker.svelte";
@@ -15,8 +15,9 @@
    }catch{return []}
  }
 
- let models=$state(verified().filter(m=>m.provider!=="antigravity").concat(groupAntigravityModels(verified().filter(m=>m.provider==="antigravity").map(m=>m.model))));
- let busy=$state(""), message=$state(""), setup=$state(false);
+ let models=$state(restoreVerifiedModels(verified()));
+ catalog.set(models);
+ let busyMap=$state<Record<number,boolean>>({}), message=$state(""), setup=$state(false);
  let endpoint=$state(localStorage.getItem("studio-endpoint")??""), key=$state("");
  let hostedModelIds=$state<string[]>(loadHostedModels()), modelIdInput=$state("");
 
@@ -27,6 +28,10 @@
    models=next;
    catalog.set(next);
    localStorage.setItem("verified-models-v1",JSON.stringify(next));
+ }
+
+ function mergeProvider(keep:(m:Available)=>boolean, incoming:Available[]){
+   save([...models.filter(keep),...incoming]);
  }
 
  function saveHostedIds(ids:string[]){
@@ -51,14 +56,14 @@
  }
 
  async function discover(id:number,verifyHosted=false){
-   busy=cards[id];
+   busyMap={...busyMap,[id]:true};
    if(verifyHosted||id!==2) message="";
    try{
     if(id===1){
       const rawAgy=await invokeTauri<string[]>("agy_models");
       standalone.set(rawAgy);
       const grouped=groupAntigravityModels(rawAgy);
-      save([...models.filter(m=>m.provider!=="antigravity"),...grouped]);
+      mergeProvider(m=>m.provider!=="antigravity",grouped);
       const nextVideo=reconcileChoiceLevels(settings.video,grouped);
       const nextNotes=reconcileChoiceLevels(settings.notes,grouped);
       const nextKnowledge=reconcileChoiceLevels(settings.knowledge,grouped);
@@ -73,20 +78,20 @@
     }
     const native=await invokeTauri<Available[]>("studio_models");
     if(id===0){
-      save([...models.filter(m=>m.provider!=="codex_cli"),...native.filter(m=>m.provider==="codex_cli")]);
+      mergeProvider(m=>m.provider!=="codex_cli",native.filter(m=>m.provider==="codex_cli"));
       return;
     }
     commitModelInput();
-    const baseWithoutHosted=models.filter(m=>m.provider!=="ollama"&&m.provider!=="open_ai"&&m.provider!=="gemini");
+    const isHostedOrOllama=(m:Available)=>m.provider!=="ollama"&&m.provider!=="open_ai"&&m.provider!=="gemini";
     const ollamaItems=native.filter(m=>m.provider==="ollama");
     if(!endpoint.trim()){
-      save([...baseWithoutHosted,...ollamaItems]);
+      mergeProvider(isHostedOrOllama,ollamaItems);
       return;
     }
     const base=endpoint.trim().replace(/\/+$/,"");
     if(verifyHosted&&hostedModelIds.length===0){
       message="Add at least one Model ID for your hosted API.";
-      save([...baseWithoutHosted,...ollamaItems]);
+      mergeProvider(isHostedOrOllama,ollamaItems);
       return;
     }
     if(key){
@@ -116,17 +121,17 @@
       endpoint:base,
       levels:["off","low","medium","high"],
     }));
-    save([...baseWithoutHosted,...ollamaItems,...hostedEntries]);
+    mergeProvider(isHostedOrOllama,[...ollamaItems,...hostedEntries]);
     if(verifyHosted&&hostedEntries.length>0){
       message=`Connected ${hostedEntries.length} hosted model(s) at ${base}.`;
     }
    }catch(e){
     if(id===1){
       standalone.set([]);
-      save(models.filter(m=>m.provider!=="antigravity"));
+      mergeProvider(m=>m.provider!=="antigravity",[]);
     }
     message=String(e);
-   }finally{busy=""}
+   }finally{busyMap={...busyMap,[id]:false}}
  }
 
  function cardModels(id:number):Available[]{
@@ -170,7 +175,7 @@
    message=`Updated ${next.model} thinking level to ${thinking}.`;
  }
 
- onMount(async()=>{for(const id of [0,1,2])await discover(id,false)});
+ onMount(()=>{void Promise.all([0,1,2].map(id=>discover(id,false)))});
  async function sign(id:number){try{await invokeTauri("studio_connect",{provider:id===0?"codex_cli":"antigravity"})}catch(e){message=String(e)}}
 </script>
 
@@ -181,14 +186,14 @@
    {@const activeEntry=selectedCardEntry(id,list)}
    <article class="card">
     <h3>{title}</h3>
-    <p class:connected={list.length>0}>{busy===title?"Checking…":list.length?(id===2?"✓ Available":"✓ Signed in"):"Connection unconfirmed"}</p>
+    <p class:connected={list.length>0}>{busyMap[id]?"Checking…":list.length?(id===2?"✓ Available":"✓ Signed in"):"Connection unconfirmed"}</p>
     {#if id<2&&!list.length}<button onclick={()=>sign(id)}>Sign in</button>{/if}
     {#if id===2}<button onclick={()=>setup=!setup}>API settings</button>{/if}
-    <button disabled={!!busy} onclick={()=>discover(id,true)}>Check availability</button>
+    <button disabled={!!busyMap[id]} onclick={()=>discover(id,true)}>Check availability</button>
     <div class="card-selects">
      <select aria-label={title+" available models"} value={activeEntry?.model??""} onchange={e=>applyCardModel(id,(e.currentTarget as HTMLSelectElement).value)}>
       <option value="">{list.length} models</option>
-      {#each list as entry}<option value={entry.model}>{entry.model}</option>{/each}
+      {#each list as entry}<option value={entry.model}>{entry.label?`${entry.label} (${entry.model})`:entry.model}</option>{/each}
      </select>
      {#if activeEntry}
       <select aria-label={title+" thinking level"} value={settings.video.thinking} onchange={e=>applyCardThinking(id,(e.currentTarget as HTMLSelectElement).value)}>
@@ -206,7 +211,7 @@
     <label>API base URL<input type="url" required bind:value={endpoint} placeholder="https://…/v1"/></label>
     <label>API key<input type="password" bind:value={key} placeholder="Use saved key"/></label>
     <label class="model-id-field">Add Model ID<div class="model-id-input"><input bind:value={modelIdInput} placeholder="Model ID (e.g. gpt-4.1-mini)" onkeydown={e=>{if(e.key==="Enter"){e.preventDefault();commitModelInput()}}}/><button type="button" onclick={commitModelInput}>+ Add model</button></div></label>
-    <button disabled={!!busy}>Save & check</button>
+    <button disabled={!!busyMap[2]}>Save & check</button>
    </div>
    <div class="hosted-chips">
     {#each hostedModelIds as id}

@@ -14,8 +14,11 @@
  });
  const matches=$derived(
    allModels
-     .filter(m=>m.model.toLowerCase().includes(query.trim().toLowerCase()))
-     .sort((a,b)=>Number(b.model.toLowerCase().startsWith(query.trim().toLowerCase()))-Number(a.model.toLowerCase().startsWith(query.trim().toLowerCase())))
+     .filter(m=>{
+       const q=query.trim().toLowerCase();
+       return m.model.toLowerCase().includes(q)||(m.label?.toLowerCase().includes(q)??false);
+     })
+     .sort((a,b)=>Number((b.label??b.model).toLowerCase().startsWith(query.trim().toLowerCase()))-Number((a.label??a.model).toLowerCase().startsWith(query.trim().toLowerCase())))
      .slice(0,12)
  );
  const sections=$derived(
@@ -36,15 +39,16 @@
    return m.provider===choice.provider&&m.model===choice.model&&(m.endpoint??"")===(choice.endpoint??"");
  }
  function choose(m:Available,thinking:string){choice={provider:m.provider,model:m.model,endpoint:m.endpoint,thinking};panel.hidePopover();trigger.focus()}
- const typed=$derived({model:query.trim(),provider:custom,endpoint:custom==="open_ai"||custom==="gemini"?localStorage.getItem("studio-endpoint")??undefined:undefined,levels:custom==="codex_cli"?["low","medium","high"]:custom==="antigravity"?["off","low","medium","high","xhigh"]:["off","low","medium","high"]});
+ const activeLabel=$derived(allModels.find(m=>isSameModel(m))?.label||choice.model||"Select model");
+ const typed=$derived({model:query.trim(),provider:custom,endpoint:custom==="open_ai"||custom==="gemini"?localStorage.getItem("studio-endpoint")??undefined:undefined,levels:custom==="codex_cli"?["low","medium","high"]:custom==="antigravity"?["off","low","medium","high","xhigh","max"]:["off","low","medium","high"]});
 </script>
 {#snippet row(m:Available,group:string)}
  {@const idKey=group+identity(m)}
  {@const activeModel=isSameModel(m)}
- <button class="entry" class:current={activeModel} aria-expanded={expanded===idKey} onclick={()=>expanded=expanded===idKey?"":idKey}><span>{m.model}</span><small>{names[m.provider]} ›</small></button>
+ <button class="entry" class:current={activeModel} title={m.model} aria-expanded={expanded===idKey} onclick={()=>expanded=expanded===idKey?"":idKey}><span>{m.label??m.model}</span><small>{names[m.provider]} ›</small></button>
  {#if expanded===idKey}<div class="efforts" aria-label={m.model+" thinking level"}>{#each m.levels as level}<button class:current={activeModel&&choice.thinking===level} aria-label={m.model+" · "+level} onclick={()=>choose(m,level)}>{level}</button>{/each}</div>{/if}
 {/snippet}
-<button class="model-trigger" bind:this={trigger} onclick={open} aria-label={label+" model and thinking"} aria-expanded={opened}><span>{choice.model||"Select model"}</span><strong>{choice.thinking}</strong> ▾</button>
+<button class="model-trigger" bind:this={trigger} onclick={open} title={choice.model} aria-label={label+" model and thinking"} aria-expanded={opened}><span>{activeLabel}</span><strong>{choice.thinking}</strong> ▾</button>
 <div class="model-menu" popover="auto" bind:this={panel} ontoggle={()=>opened=panel.matches(":popover-open")}>
  <input placeholder="Search models or type an ID" aria-label={label+" model search"} bind:this={search} bind:value={query}/>
  {#if query.trim()}<h4>Best matches</h4>{#each matches as m}{@render row(m,"match")}{:else}<small>No catalog matches</small>{/each}{/if}
