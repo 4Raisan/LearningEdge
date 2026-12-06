@@ -5,34 +5,45 @@ export type Choice = {
   thinking: string;
 };
 export type Preferences = Record<"notes" | "video" | "knowledge", Choice>;
-export type Available = Omit<Choice, "thinking"> & { levels: string[] };
+export type Available = Omit<Choice, "thinking"> & { levels: string[]; label?: string };
 export type Depth = "brief" | "standard" | "deep";
-export const THINKING_ORDER = ["off", "low", "medium", "high", "xhigh"] as const;
+export const THINKING_ORDER = ["off", "low", "medium", "high", "xhigh", "max"] as const;
+const EFFORT_SUFFIX_RE = /^(.+)-(low|medium|high|xhigh|max)$/;
+const LABEL_EFFORT_RE = /\s+\((Low|Medium|High|XHigh|Extra High|Max)\)$/i;
 const local: Choice = { provider: "ollama", model: "qwen3:4b", thinking: "off" };
 const ALLOWED_PROVIDERS = ["ollama", "codex_cli", "antigravity", "open_ai", "gemini"];
 
-export function groupAntigravityModels(rawIds: string[]): Available[] {
-  const grouped = new Map<string, Set<string>>();
-  for (const raw of rawIds) {
-    const id = raw.trim();
+export function groupAntigravityModels(rawEntries: string[]): Available[] {
+  const grouped = new Map<string, { levels: Set<string>; label?: string }>();
+  for (const raw of rawEntries) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const tabIdx = trimmed.indexOf("\t");
+    const id = (tabIdx >= 0 ? trimmed.slice(0, tabIdx) : trimmed).trim();
+    const rawLabel = tabIdx >= 0 ? trimmed.slice(tabIdx + 1).trim() : "";
     if (!id) continue;
-    const match = id.match(/^(.+)-(low|medium|high|xhigh)$/);
+
+    const match = id.match(EFFORT_SUFFIX_RE);
     const base = match ? match[1] : id;
-    let set = grouped.get(base);
-    if (!set) {
-      set = new Set<string>();
-      grouped.set(base, set);
+    let entry = grouped.get(base);
+    if (!entry) {
+      entry = { levels: new Set<string>() };
+      grouped.set(base, entry);
     }
     if (match) {
-      set.add(match[2]);
+      entry.levels.add(match[2]);
     } else {
-      set.add("off");
+      entry.levels.add("off");
+    }
+    if (rawLabel && !entry.label) {
+      entry.label = match ? rawLabel.replace(LABEL_EFFORT_RE, "").trim() : rawLabel;
     }
   }
-  return Array.from(grouped.entries()).map(([model, set]) => ({
+  return Array.from(grouped.entries()).map(([model, entry]) => ({
     provider: "antigravity" as const,
     model,
-    levels: Array.from(set).sort(
+    ...(entry.label ? { label: entry.label } : {}),
+    levels: Array.from(entry.levels).sort(
       (a, b) =>
         THINKING_ORDER.indexOf(a as (typeof THINKING_ORDER)[number]) -
         THINKING_ORDER.indexOf(b as (typeof THINKING_ORDER)[number])
@@ -40,9 +51,34 @@ export function groupAntigravityModels(rawIds: string[]): Available[] {
   }));
 }
 
+export function restoreVerifiedModels(saved: Available[]): Available[] {
+  const nonAgy = saved.filter((m) => m.provider !== "antigravity");
+  const agySaved = saved.filter((m) => m.provider === "antigravity");
+  const alreadyGrouped: Available[] = [];
+  const legacyRaw: string[] = [];
+
+  for (const item of agySaved) {
+    const hasLevels = Array.isArray(item.levels) && item.levels.length > 0;
+    const isSuffixed = EFFORT_SUFFIX_RE.test(item.model.trim());
+    if (!isSuffixed && hasLevels) {
+      alreadyGrouped.push(item);
+    } else {
+      legacyRaw.push(item.label ? `${item.model}\t${item.label}` : item.model);
+    }
+  }
+
+  const mergedAgy = [...alreadyGrouped];
+  for (const groupedItem of groupAntigravityModels(legacyRaw)) {
+    if (!mergedAgy.some((m) => m.model === groupedItem.model)) {
+      mergedAgy.push(groupedItem);
+    }
+  }
+  return [...nonAgy, ...mergedAgy];
+}
+
 export function normalizeChoice(c: Choice): Choice {
   if (c.provider !== "antigravity") return c;
-  const match = c.model.trim().match(/^(.+)-(low|medium|high|xhigh)$/);
+  const match = c.model.trim().match(EFFORT_SUFFIX_RE);
   const model = match ? match[1] : c.model.trim();
   const suffix = match ? match[2] : undefined;
   const thinking = suffix
