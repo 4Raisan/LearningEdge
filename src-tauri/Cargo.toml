@@ -1,6 +1,6 @@
 [package]
 name = "learningedge"
-version = "0.1.0"
+version = "0.1.0-beta.4"
 edition = "2021"
 default-run = "learningedge"
 description = "Local-first lecture-to-notes and verified motion-graphics explainer workflow"

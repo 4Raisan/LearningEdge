@@ -17,7 +17,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 APP_EXE = ROOT / "src-tauri" / "target" / "release" / "learningedge.exe"
 LAUNCHER_EXE = ROOT / "src-tauri" / "target" / "release" / "portable_launcher.exe"
-OUT_EXE = ROOT / "dist-portable" / "LearningEdge-Portable.exe"
+
+
+def read_app_version() -> str:
+    conf = json.loads((ROOT / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))
+    ver = str(conf.get("version", "")).strip()
+    if not ver:
+        raise ValueError("Missing version in src-tauri/tauri.conf.json")
+    return ver
+
+
+APP_VERSION = read_app_version()
+OUT_EXE = ROOT / "dist-portable" / f"LearningEdge_{APP_VERSION}_x64-portable.exe"
 MAGIC_GZ = b"LEPORT01"
 MAGIC_ZSTD = b"LEPORT02"
 
