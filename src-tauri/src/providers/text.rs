@@ -896,7 +896,8 @@ pub(crate) fn compact_plan_for_coverage(plan: &ScenePlan) -> Value {
 pub(crate) fn resolve_agy_model_id(raw_model: &str, effort: &str, known_models: &[String]) -> String {
     let trimmed = raw_model.trim();
     let base = trimmed
-        .strip_suffix("-xhigh")
+        .strip_suffix("-max")
+        .or_else(|| trimmed.strip_suffix("-xhigh"))
         .or_else(|| trimmed.strip_suffix("-high"))
         .or_else(|| trimmed.strip_suffix("-medium"))
         .or_else(|| trimmed.strip_suffix("-low"))
@@ -921,7 +922,9 @@ pub(crate) fn resolve_agy_model_id(raw_model: &str, effort: &str, known_models: 
 
 pub(crate) fn resolve_agy_cli_effort(resolved_model: &str) -> Option<&'static str> {
     let trimmed = resolved_model.trim();
-    if trimmed.ends_with("-xhigh") {
+    if trimmed.ends_with("-max") {
+        Some("max")
+    } else if trimmed.ends_with("-xhigh") {
         Some("xhigh")
     } else if trimmed.ends_with("-high") {
         Some("high")
@@ -1027,6 +1030,7 @@ fn agy_json(system: &str, user_prompt: &str, cfg: &StageProviderConfig) -> Resul
 
     let dir = tempfile::tempdir().map_err(|e| ProviderError::Fatal(format!("Antigravity CLI: {e}")))?;
     let effort = match cfg.thinking {
+        ThinkingLevel::Max => "max",
         ThinkingLevel::Xhigh => "xhigh",
         ThinkingLevel::High => "high",
         ThinkingLevel::Medium => "medium",
@@ -1172,7 +1176,7 @@ fn codex_json(prompt: &str, cfg: &StageProviderConfig) -> Result<Value, Provider
         };
         #[cfg(not(windows))]
         let mut cmd = Command::new("codex");
-        let effort = match cfg.thinking { ThinkingLevel::High | ThinkingLevel::Xhigh => "high", ThinkingLevel::Medium => "medium", _ => "low" };
+        let effort = match cfg.thinking { ThinkingLevel::High | ThinkingLevel::Xhigh | ThinkingLevel::Max => "high", ThinkingLevel::Medium => "medium", _ => "low" };
         cmd.arg("exec");
         if cfg.model != "codex-default" {
             anyhow::ensure!(cfg.model.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c)), "Invalid Codex model");
@@ -1453,7 +1457,7 @@ impl OpenAiProvider {
                 let effort = match self.cfg.thinking {
                     ThinkingLevel::Low => "low",
                     ThinkingLevel::Medium => "medium",
-                    ThinkingLevel::High | ThinkingLevel::Xhigh => "high",
+                    ThinkingLevel::High | ThinkingLevel::Xhigh | ThinkingLevel::Max => "high",
                     ThinkingLevel::Off => "low",
                 };
                 body["reasoning_effort"] = json!(effort);
@@ -1628,7 +1632,7 @@ impl GeminiProvider {
             ThinkingLevel::Low => 1024,
             ThinkingLevel::Medium => 4096,
             ThinkingLevel::High => 8192,
-            ThinkingLevel::Xhigh => 16384,
+            ThinkingLevel::Xhigh | ThinkingLevel::Max => 16384,
         };
 
         retry_with_backoff(3, 300, |_| async {
@@ -1780,6 +1784,7 @@ mod agy_resolution_tests {
         assert_eq!(resolve_agy_cli_effort("gemini-pro-orchestrator"), None);
         assert_eq!(resolve_agy_cli_effort("gemini-4-hydrogen-low"), Some("low"));
         assert_eq!(resolve_agy_cli_effort("gemini-4-neon-xhigh"), Some("xhigh"));
+        assert_eq!(resolve_agy_cli_effort("gemini-4-neon-max"), Some("max"));
         assert_eq!(resolve_agy_cli_effort("gpt-oss-120b-medium"), Some("medium"));
     }
 

@@ -31,6 +31,7 @@ fn parse_thinking(raw: &str) -> Result<ThinkingLevel> {
         "medium" => Ok(ThinkingLevel::Medium),
         "high" => Ok(ThinkingLevel::High),
         "xhigh" => Ok(ThinkingLevel::Xhigh),
+        "max" => Ok(ThinkingLevel::Max),
         other => Err(anyhow!("Unknown thinking level: {other}")),
     }
 }
