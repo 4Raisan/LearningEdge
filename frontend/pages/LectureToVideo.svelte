@@ -247,6 +247,21 @@
       </button>
     </div>
 
+    {#if collapsed}
+      <button
+        class="collapsed-rail-btn"
+        type="button"
+        title="Expand recents"
+        aria-label="Expand recents"
+        onclick={() => collapsed = false}
+      >
+        <span class="collapsed-rail-label">Recents</span>
+        {#if history.length > 0}
+          <span class="count-pill collapsed-count">{history.length}</span>
+        {/if}
+      </button>
+    {/if}
+
     <div class="history-content">
       {#if history.length === 0}
         <!-- Sensible empty state for Recents (no fake items) -->
@@ -1097,5 +1112,5 @@
     .portal-frame{min-height:170px}
     .coverage-card{padding:6px 10px}
   }
-.sidebar .sidebar-header{display:flex;flex-wrap:nowrap;align-items:center;justify-content:flex-start;padding:8px 6px;gap:4px}.sidebar .title-with-count{min-width:0;flex:1;gap:4px}.sidebar .sidebar-header h2{font-size:14px;overflow:hidden;text-overflow:ellipsis}.sidebar .fold,.sidebar .icon-btn{padding:4px;min-width:24px;height:28px;justify-content:center}.sr-only{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}.input-actions label{display:inline-flex;align-items:center;gap:6px;font-size:13px}.input-actions{column-gap:16px}.collapsed .sidebar .sidebar-header{justify-content:center}
+.sidebar .sidebar-header{display:flex;flex-wrap:nowrap;align-items:center;justify-content:flex-start;padding:8px 6px;gap:4px}.sidebar .title-with-count{min-width:0;flex:1;gap:4px}.sidebar .sidebar-header h2{font-size:14px;overflow:hidden;text-overflow:ellipsis}.sidebar .fold,.sidebar .icon-btn{padding:4px;min-width:24px;height:28px;justify-content:center}.sr-only{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}.input-actions label{display:inline-flex;align-items:center;gap:6px;font-size:13px}.input-actions{column-gap:16px}.collapsed .sidebar .sidebar-header{justify-content:center}.collapsed-rail-btn{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;width:100%;border:none;background:transparent;color:var(--muted,#9a9a9a);cursor:pointer;padding:12px 0;transition:color .15s,background .15s}.collapsed-rail-btn:hover{color:var(--text,#ffffff);background:rgba(255,255,255,.04)}.collapsed-rail-label{writing-mode:vertical-rl;transform:rotate(180deg);font-size:12px;font-weight:600;letter-spacing:.1em;text-transform:uppercase}.collapsed-count{font-size:10px;padding:1px 5px}
 </style>
