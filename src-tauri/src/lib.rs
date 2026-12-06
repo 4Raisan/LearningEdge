@@ -8,6 +8,7 @@ pub mod providers;
 pub mod sidecars;
 pub mod worker;
 pub mod studio;
+pub mod updater;
 
 use tauri::Manager;
 
@@ -65,6 +66,9 @@ pub fn run() {
             commands::merge_kg_concepts,
             commands::run_dreaming,
             commands::review_dream_suggestion,
+            updater::check_app_update,
+            updater::download_and_apply_update,
+            updater::open_external_url,
         ])
         .run(tauri::generate_context!())
         .expect("error while running LearningEdge Tauri application");
