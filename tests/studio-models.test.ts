@@ -3,6 +3,7 @@ import {
   groupAntigravityModels,
   normalizeChoice,
   reconcileChoiceLevels,
+  restoreVerifiedModels,
 } from "../frontend/lib/studio";
 
 const AGY_27_MODELS = [
@@ -138,5 +139,76 @@ describe("Antigravity base model grouping & choice normalization", () => {
       model: "gpt-oss-120b",
       thinking: "medium",
     });
+  });
+
+  it("parses tab-separated display labels and supports max effort", () => {
+    const grouped = groupAntigravityModels([
+      "gemini-4-neon-low\tGemini 4 Neon (Low)",
+      "gemini-4-neon-high\tGemini 4 Neon (High)",
+      "gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)",
+      "gemini-4-neon-max\tGemini 4 Neon (Max)",
+      "gemini-pro-orchestrator-neon\tOrchestrator (Neon)",
+      "gemini-pro-orchestrator\tOrchestrator (Carbon)",
+      "claude-opus-5-5-medium\tClaude Opus 5.5 (Medium)",
+    ]);
+
+    expect(grouped.find((m) => m.model === "gemini-4-neon")).toEqual({
+      provider: "antigravity",
+      model: "gemini-4-neon",
+      label: "Gemini 4 Neon",
+      levels: ["low", "high", "xhigh", "max"],
+    });
+    expect(grouped.find((m) => m.model === "gemini-pro-orchestrator-neon")).toEqual({
+      provider: "antigravity",
+      model: "gemini-pro-orchestrator-neon",
+      label: "Orchestrator (Neon)",
+      levels: ["off"],
+    });
+    expect(grouped.find((m) => m.model === "gemini-pro-orchestrator")).toEqual({
+      provider: "antigravity",
+      model: "gemini-pro-orchestrator",
+      label: "Orchestrator (Carbon)",
+      levels: ["off"],
+    });
+    expect(grouped.find((m) => m.model === "claude-opus-5-5")).toEqual({
+      provider: "antigravity",
+      model: "claude-opus-5-5",
+      label: "Claude Opus 5.5",
+      levels: ["medium"],
+    });
+  });
+
+  it("preserves verified Antigravity thinking levels on reload without wiping to off", () => {
+    const restored = restoreVerifiedModels([
+      {
+        provider: "codex_cli",
+        model: "codex-default",
+        levels: ["low", "medium", "high"],
+      },
+      {
+        provider: "antigravity",
+        model: "gemini-4-neon",
+        label: "Gemini 4 Neon",
+        levels: ["low", "medium", "high", "xhigh"],
+      },
+      {
+        provider: "antigravity",
+        model: "gemini-4-hydrogen-low",
+        levels: ["low"],
+      },
+    ]);
+
+    expect(restored.find((m) => m.model === "gemini-4-neon")?.levels).toEqual([
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+    ]);
+    expect(restored.find((m) => m.model === "gemini-4-hydrogen")?.levels).toEqual(["low"]);
+    expect(restored.find((m) => m.model === "codex-default")?.levels).toEqual([
+      "low",
+      "medium",
+      "high",
+    ]);
   });
 });
