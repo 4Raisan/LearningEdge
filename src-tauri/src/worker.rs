@@ -190,3 +190,83 @@ pub async fn wait_for_run_terminal(
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dummy_tools(root: &std::path::Path) -> ToolPaths {
+        ToolPaths {
+            ffmpeg: root.join("ffmpeg.exe"),
+            ffprobe: root.join("ffprobe.exe"),
+            whisper_cli: None,
+            node: root.join("node.exe"),
+            tsx_cli: root.join("cli.mjs"),
+            render_script: root.join("render-scene.mjs"),
+            use_tsx: false,
+            project_root: root.to_path_buf(),
+        }
+    }
+
+    #[tokio::test]
+    async fn unique_worker_ids_do_not_collide_on_rapid_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("worker-test.db");
+        let pool = db::init_db(&db_path).await.unwrap();
+        let tools = dummy_tools(dir.path());
+
+        // Spawn first worker, let it register, then abort abruptly.
+        let h1 = spawn_pipeline_worker(pool.clone(), tools.clone());
+        for _ in 0..30 {
+            let cnt: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM Workers")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            if cnt >= 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        h1.abort();
+
+        // Simulate an orphaned Running job locked by a dead worker.
+        sqlx::query(
+            "INSERT INTO Workers (id, worker_type, storage_name, last_seen, started_at) VALUES ('dead-worker', 'PipelineJob', 'SqliteStorage', strftime('%s','now') - 120, strftime('%s','now') - 120)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO Jobs (job, id, job_type, status, attempts, max_attempts, lock_at, lock_by) VALUES (X'7B7D', 'job-orphaned-1', 'learningedge_lib::worker::PipelineJob', 'Running', 0, 25, strftime('%s','now') - 120, 'dead-worker')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // Spawn second worker immediately (0ms delay) and confirm it registers with a distinct ID and recovers the orphaned job.
+        let h2 = spawn_pipeline_worker(pool.clone(), tools);
+        let mut recovered = false;
+        let mut distinct_workers = 0i64;
+        for _ in 0..40 {
+            distinct_workers = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM Workers WHERE id LIKE 'learningedge-pipeline-worker-%'",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            let job_status: String = sqlx::query_scalar("SELECT status FROM Jobs WHERE id = 'job-orphaned-1'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            if distinct_workers >= 2 && job_status == "Pending" {
+                recovered = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        h2.abort();
+
+        assert!(distinct_workers >= 2, "expected 2 unique worker registrations, got {distinct_workers}");
+        assert!(recovered, "expected orphaned Running job to be reset to Pending on worker restart");
+    }
+}
