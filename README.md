@@ -47,8 +47,8 @@ The **Local AI & hosted API** card accepts installed Ollama models and OpenAI-co
 ## Building and packaging
 
 - **Quick launch / dev setup.** Run `run.bat` (auto-provisions local Node/pnpm/FFmpeg if missing and builds or launches the desktop app) or run `pnpm tauri dev`.
-- **Windows installer (NSIS).** Run `pnpm tauri build --bundles nsis` to produce `LearningEdge_0.1.0_x64-setup.exe`.
-- **Portable Windows EXE.** Build `learningedge.exe` and `portable_launcher.exe` in release mode, ensure `ffmpeg`/`ffprobe` are on `PATH`, then run `python scripts/build-portable.py` to pre-bundle `scripts/render-scene.mjs`, trim non-runtime modules, pack with Zstd long-distance matching, and smoke-test `dist-portable/LearningEdge-Portable.exe`. Local installer and portable artifacts can be staged under `Releases/` (gitignored).
+- **Windows installer (NSIS).** Run `pnpm tauri build --bundles nsis` to produce `LearningEdge_<version>_x64-setup.exe`. Installed builds check GitHub Releases automatically in the top bar and support silent in-app self-updates with live download speed and progress.
+- **Portable Windows EXE.** Build `learningedge.exe` and `portable_launcher.exe` in release mode, ensure `ffmpeg`/`ffprobe` are on `PATH`, then run `python scripts/build-portable.py` to pre-bundle `scripts/render-scene.mjs`, trim non-runtime modules, pack with Zstd long-distance matching, and smoke-test `dist-portable/LearningEdge_<version>_x64-portable.exe`. Portable builds check for updates in the top bar and link to GitHub Releases. Local installer and portable artifacts can be staged under `Releases/` (gitignored).
 
 ## Repository layout
 
