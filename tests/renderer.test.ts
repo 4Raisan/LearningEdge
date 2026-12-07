@@ -6,7 +6,13 @@ import { describe, expect, it } from "vitest";
 import { auditSceneLayout, computeSceneLayout, paginateScene, paginateScenes } from "../frontend/lib/renderer/layout";
 import { routeDiagramEdge, sanitizeSvgMarkup, type DiagramNodeBox } from "../frontend/lib/renderer/motionVisuals";
 import { extractCanvasRgbaBuffer, renderSceneAtTime, type NativePixelCanvasLike } from "../frontend/lib/renderer/templates";
-import { THEME } from "../frontend/lib/renderer/theme";
+import {
+  normalizeVideoThemeId,
+  resolveVideoTheme,
+  THEME,
+  VIDEO_THEME_OPTIONS,
+  VIDEO_THEMES,
+} from "../frontend/lib/renderer/theme";
 import type { SceneSpec, SentenceCue } from "../frontend/lib/renderer/types";
 
 const denseFixturePath = path.resolve(
@@ -518,5 +524,137 @@ describe("Shared Konva Scene Layout, Pagination, and Renderer", () => {
     expect(direct.byteLength).toBe(copy.byteLength);
     expect(Buffer.compare(Buffer.from(direct), copy)).toBe(0);
     stage.destroy();
+  });
+
+  it("enforces WCAG contrast, structural contract, layout audits, and distinct pixel output across all 7 themes", () => {
+    expect(normalizeVideoThemeId("light")).toBe("paper");
+    expect(normalizeVideoThemeId("night")).toBe("midnight");
+    expect(normalizeVideoThemeId("chalkboard")).toBe("chalk");
+    expect(normalizeVideoThemeId("ember")).toBe("warm-print");
+
+    expect(VIDEO_THEME_OPTIONS).toHaveLength(7);
+    expect(VIDEO_THEMES.paper.glow).toBe(0);
+    expect(VIDEO_THEMES.paper.bg.blobs).toBe(false);
+    expect(VIDEO_THEMES.paper.bg.particles).toBe(false);
+    expect(VIDEO_THEMES.chalk.glow).toBe(0);
+    expect(VIDEO_THEMES.brutalist.surface.radius).toBe(0);
+    expect(VIDEO_THEMES.brutalist.surface.hardShadow).toBe(true);
+    expect(VIDEO_THEMES.brutalist.glow).toBe(0);
+    expect(VIDEO_THEMES.forest.glow).toBe(0);
+
+    const parseHex = (hex: string): [number, number, number] => {
+      const h = hex.replace("#", "");
+      return [
+        parseInt(h.slice(0, 2), 16),
+        parseInt(h.slice(2, 4), 16),
+        parseInt(h.slice(4, 6), 16),
+      ];
+    };
+    const relLum = ([r, g, b]: [number, number, number]): number => {
+      const lin = [r, g, b].map((c) => {
+        const s = c / 255;
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+      });
+      return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+    };
+    const contrast = (hexA: string, hexB: string): number => {
+      const la = relLum(parseHex(hexA));
+      const lb = relLum(parseHex(hexB));
+      return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+    };
+
+    for (const opt of VIDEO_THEME_OPTIONS) {
+      const t = resolveVideoTheme(opt.id);
+      expect(contrast(t.colors.textPrimary, t.bg.start)).toBeGreaterThanOrEqual(4.5);
+    }
+
+    const denseThemeScene: SceneSpec = {
+      scene_id: "theme-smoke",
+      base_scene_id: "theme-smoke",
+      part_index: 1,
+      part_total: 1,
+      title: "Asymmetric Cryptographic Key Exchange & Verification",
+      subtitle: "Comparing computational hardness assumptions",
+      template: "concept_reveal",
+      note_point_ids: ["np-1"],
+      source_refs: ["src-1"],
+      narration_sentences: [
+        "Public-key cryptography separates the encryption key from the decryption secret.",
+        "Digital signatures prove authenticity without revealing private signing material.",
+      ],
+      visual_layout: "split",
+      visual: {
+        kind: "kinetic_title",
+        eyebrow: "SECURITY FOUNDATIONS",
+        headline: "Asymmetric Trust",
+        accent_word: "2048-bit / Ed25519",
+        icon: "shield",
+        chips: ["Confidentiality", "Integrity", "Non-repudiation"],
+      },
+      items: [
+        {
+          id: "t-1",
+          badge: "Key Pair",
+          icon: "key",
+          label: "Public Distribution + Private Custody",
+          detail: "Anyone can encrypt or verify using the public key, while only the owner decrypts or signs.",
+          cue_index: 0,
+        },
+        {
+          id: "t-2",
+          badge: "Verification",
+          icon: "check",
+          label: "Deterministic Signature Audit",
+          detail: "Recipients confirm message integrity against tampering across untrusted transport networks.",
+          cue_index: 1,
+        },
+      ],
+    };
+
+    const parts = paginateScene(denseThemeScene, THEME.width, THEME.height);
+    const cues: SentenceCue[] = parts[0].narration_sentences.map((text, idx) => ({
+      sentence_index: idx,
+      text,
+      start_ms: idx * 2000,
+      end_ms: (idx + 1) * 2000,
+    }));
+
+    const renderedFrames = new Map<string, Buffer>();
+    for (const opt of VIDEO_THEME_OPTIONS) {
+      const audit = auditSceneLayout(parts[0], THEME.width, THEME.height);
+      expect(audit.min_font_size).toBeGreaterThanOrEqual(THEME.minFontSize);
+      expect(audit.max_overlap_count).toBe(0);
+      expect(audit.out_of_bounds_count).toBe(0);
+
+      const stage = new Konva.Stage({ width: THEME.width, height: THEME.height });
+      const layer = new Konva.Layer({ id: "scene-layer", listening: false });
+      stage.add(layer);
+      renderSceneAtTime(stage, parts[0], 1100, cues, {
+        showCaptions: true,
+        theme: opt.id,
+        sceneIndex: 0,
+        sceneTotal: parts.length,
+        sceneDurationMs: 4000,
+      });
+
+      const canvasEl = layer.getNativeCanvasElement() as unknown as NativePixelCanvasLike;
+      const buf = Buffer.from(extractCanvasRgbaBuffer(canvasEl, THEME.width, THEME.height));
+      renderedFrames.set(opt.id, buf);
+
+      // Verify corner pixels match light stock on light themes (zero navy corner leak)
+      if (VIDEO_THEMES[opt.id].mode === "light") {
+        const cornerIdx = (12 * THEME.width + 12) * 4;
+        const cornerLum = 0.2126 * buf[cornerIdx] + 0.7152 * buf[cornerIdx + 1] + 0.0722 * buf[cornerIdx + 2];
+        expect(cornerLum).toBeGreaterThan(200);
+      }
+      stage.destroy();
+    }
+
+    const ids = VIDEO_THEME_OPTIONS.map((o) => o.id);
+    for (let i = 0; i < ids.length; i++) {
+      for (let j = i + 1; j < ids.length; j++) {
+        expect(Buffer.compare(renderedFrames.get(ids[i])!, renderedFrames.get(ids[j])!)).not.toBe(0);
+      }
+    }
   });
 });
