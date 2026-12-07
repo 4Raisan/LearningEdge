@@ -301,7 +301,7 @@ pub async fn render_scene_plan_to_video(
             "theme": preset.video_theme,
             "scene_index": scene_idx,
             "scene_total": scene_total,
-            "renderer_version": "konva-motion-engine-v7"
+            "renderer_version": "konva-motion-engine-v8"
         });
         let clip_hash = sha256_hex(serde_json::to_string(&clip_input)?.as_bytes());
         let clip_cache_key = format!("clip:{clip_hash}");
