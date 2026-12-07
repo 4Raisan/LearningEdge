@@ -149,6 +149,8 @@ export type VideoThemeId =
   | "forest"
   | "brutalist";
 
+export const DEFAULT_VIDEO_THEME_ID: VideoThemeId = "paper";
+
 export interface ResolvedVideoTheme {
   id: string;
   label: string;
@@ -572,7 +574,7 @@ export const THEME_PRESETS: Record<VideoThemeId, VideoThemeTokens> = {
 };
 
 export const THEME_ALIASES: Record<string, string> = {
-  "": "midnight",
+  "": DEFAULT_VIDEO_THEME_ID,
   night: "midnight",
   light: "paper",
   chalkboard: "chalk",
@@ -593,6 +595,46 @@ const REGISTERED_THEMES = new Map<
   string,
   { tokens: VideoThemeTokens; label: string; tagline: string }
 >();
+
+const REGISTRY_LISTENERS = new Set<() => void>();
+
+function notifyThemeRegistry(): void {
+  for (const listener of REGISTRY_LISTENERS) {
+    try {
+      listener();
+    } catch {
+      // Ignore listener errors to keep registry mutations isolated.
+    }
+  }
+}
+
+export function subscribeThemeRegistry(listener: () => void): () => void {
+  REGISTRY_LISTENERS.add(listener);
+  return () => {
+    REGISTRY_LISTENERS.delete(listener);
+  };
+}
+
+export function isThemeRegistered(name: string): boolean {
+  const key = name.trim().toLowerCase();
+  if (!key) return false;
+  const aliased = Object.prototype.hasOwnProperty.call(THEME_ALIASES, key)
+    ? THEME_ALIASES[key]
+    : key;
+  return REGISTERED_THEMES.has(key) || REGISTERED_THEMES.has(aliased);
+}
+
+export function isKnownVideoTheme(raw?: string): boolean {
+  const key = (raw ?? "").trim().toLowerCase();
+  const aliased = Object.prototype.hasOwnProperty.call(THEME_ALIASES, key)
+    ? THEME_ALIASES[key]
+    : key;
+  return (
+    REGISTERED_THEMES.has(key) ||
+    REGISTERED_THEMES.has(aliased) ||
+    aliased in THEME_PRESETS
+  );
+}
 
 export function mergeTokens<T extends object>(
   base: T,
@@ -667,7 +709,7 @@ function resolveFontStack(keyOrFamily: string): string {
 
 /**
  * Registers or overrides a theme by name without modifying renderer files.
- * Partial token objects inherit from `THEME_PRESETS.midnight`.
+ * Partial token objects inherit from the matching preset or `THEME_PRESETS[DEFAULT_VIDEO_THEME_ID]`.
  */
 export function registerTheme(
   name: string,
@@ -679,17 +721,20 @@ export function registerTheme(
   const base =
     key in THEME_PRESETS
       ? THEME_PRESETS[key as VideoThemeId]
-      : THEME_PRESETS.midnight;
+      : THEME_PRESETS[DEFAULT_VIDEO_THEME_ID];
   const fullTokens = mergeTokens(base as unknown as Record<string, unknown>, tokens as Record<string, unknown>) as unknown as VideoThemeTokens;
   REGISTERED_THEMES.set(key, {
     tokens: fullTokens,
-    label: meta?.label ?? name.trim(),
-    tagline: meta?.tagline ?? "Custom theme",
+    label: meta?.label ?? THEME_LABELS[key]?.label ?? name.trim(),
+    tagline: meta?.tagline ?? THEME_LABELS[key]?.tagline ?? "Custom theme",
   });
+  notifyThemeRegistry();
 }
 
 export function unregisterTheme(name: string): boolean {
-  return REGISTERED_THEMES.delete(name.trim().toLowerCase());
+  const removed = REGISTERED_THEMES.delete(name.trim().toLowerCase());
+  if (removed) notifyThemeRegistry();
+  return removed;
 }
 
 export function getRegisteredThemes(): Record<string, VideoThemeTokens> {
@@ -706,7 +751,7 @@ export function getRegisteredThemes(): Record<string, VideoThemeTokens> {
  * 2) partial `overrides` (`mergeTokens`)
  * 3) legacy flat `legacyColors` on top of `color`
  *
- * Empty/undefined selects `midnight` silently (`fellBack: false`) for legacy PresetConfig defaults.
+ * Empty/undefined selects `DEFAULT_VIDEO_THEME_ID` (`"paper"`, `fellBack: false`).
  * Non-empty unknown theme names fail loudly when `strict` is true, or log `console.warn` and flag `fellBack: true`.
  */
 export function resolveThemeTokens(
@@ -731,14 +776,26 @@ export function resolveThemeTokens(
   let unknownTheme: string | undefined;
 
   if (options?.customThemes) {
-    const directCustom = options.customThemes[normalizedKey] ?? options.customThemes[raw];
+    const directCustom =
+      options.customThemes[normalizedKey] ??
+      options.customThemes[raw] ??
+      options.customThemes[resolvedLookupKey];
     if (directCustom) {
+      const inheritBase =
+        resolvedLookupKey in THEME_PRESETS
+          ? THEME_PRESETS[resolvedLookupKey as VideoThemeId]
+          : THEME_PRESETS[DEFAULT_VIDEO_THEME_ID];
       baseTokens = mergeTokens(
-        THEME_PRESETS.midnight as unknown as Record<string, unknown>,
+        inheritBase as unknown as Record<string, unknown>,
         directCustom as Record<string, unknown>
       ) as unknown as VideoThemeTokens;
-      id = normalizedKey;
-      label = raw || normalizedKey;
+      id =
+        normalizedKey in options.customThemes
+          ? normalizedKey
+          : resolvedLookupKey in options.customThemes
+            ? resolvedLookupKey
+            : raw.toLowerCase();
+      label = raw || THEME_LABELS[id]?.label || id;
     }
   }
 
@@ -763,9 +820,9 @@ export function resolveThemeTokens(
     }
     fellBack = true;
     unknownTheme = raw;
-    id = "midnight";
-    label = THEME_LABELS.midnight.label;
-    baseTokens = THEME_PRESETS.midnight;
+    id = DEFAULT_VIDEO_THEME_ID;
+    label = THEME_LABELS[DEFAULT_VIDEO_THEME_ID].label;
+    baseTokens = THEME_PRESETS[DEFAULT_VIDEO_THEME_ID];
     console.warn(
       `[LearningEdge] Unknown video theme "${raw}"; falling back to "${id}".`
     );
@@ -803,7 +860,7 @@ export function resolveThemeTokens(
 }
 
 export interface VideoThemeOption {
-  id: VideoThemeId;
+  id: string;
   label: string;
   tagline: string;
   mode: ThemeMode;
@@ -826,13 +883,16 @@ const OPTION_ORDER: VideoThemeId[] = [
   "brutalist",
 ];
 
-export const VIDEO_THEME_OPTIONS: VideoThemeOption[] = OPTION_ORDER.map((id) => {
-  const t = THEME_PRESETS[id];
-  const meta = THEME_LABELS[id];
+function buildThemeOption(
+  id: string,
+  t: VideoThemeTokens,
+  label: string,
+  tagline: string
+): VideoThemeOption {
   return {
     id,
-    label: meta.label,
-    tagline: meta.tagline,
+    label,
+    tagline,
     mode: t.mode,
     bgPreview: t.color.bg0,
     surfacePreview: t.color.panel,
@@ -842,7 +902,26 @@ export const VIDEO_THEME_OPTIONS: VideoThemeOption[] = OPTION_ORDER.map((id) => 
     displayFont: resolveFontStack(t.font.display),
     glow: t.glow,
   };
-});
+}
+
+export function getVideoThemeOptions(): VideoThemeOption[] {
+  const options: VideoThemeOption[] = [];
+  const seen = new Set<string>();
+  for (const id of OPTION_ORDER) {
+    seen.add(id);
+    const reg = REGISTERED_THEMES.get(id);
+    const tokens = reg ? reg.tokens : THEME_PRESETS[id];
+    const meta = reg ?? THEME_LABELS[id];
+    options.push(buildThemeOption(id, tokens, meta.label, meta.tagline));
+  }
+  for (const [id, reg] of REGISTERED_THEMES.entries()) {
+    if (seen.has(id)) continue;
+    options.push(buildThemeOption(id, reg.tokens, reg.label, reg.tagline));
+  }
+  return options;
+}
+
+export const VIDEO_THEME_OPTIONS: VideoThemeOption[] = getVideoThemeOptions();
 
 /**
  * Legacy-compatible VideoTheme shape derived directly from `THEME_PRESETS` (single source of truth).
@@ -967,18 +1046,78 @@ export const VIDEO_THEMES: Record<VideoThemeId, VideoTheme> = {
   brutalist: toLegacyVideoTheme("brutalist"),
 };
 
-export function normalizeVideoThemeId(raw?: string): VideoThemeId {
+export function normalizeVideoThemeId(raw?: string): string {
   const key = (raw ?? "").trim().toLowerCase();
   const aliased = Object.prototype.hasOwnProperty.call(THEME_ALIASES, key)
     ? THEME_ALIASES[key]
     : key;
-  if (aliased in VIDEO_THEMES) return aliased as VideoThemeId;
+  if (REGISTERED_THEMES.has(key)) return key;
+  if (REGISTERED_THEMES.has(aliased)) return aliased;
+  if (aliased in VIDEO_THEMES) return aliased;
   console.warn(
-    `[LearningEdge] Unknown video theme "${raw}"; falling back to "midnight".`
+    `[LearningEdge] Unknown video theme "${raw}"; falling back to "${DEFAULT_VIDEO_THEME_ID}".`
   );
-  return "midnight";
+  return DEFAULT_VIDEO_THEME_ID;
 }
 
 export function resolveVideoTheme(raw?: string): VideoTheme {
-  return VIDEO_THEMES[normalizeVideoThemeId(raw)];
+  const id = normalizeVideoThemeId(raw);
+  if (id in VIDEO_THEMES) {
+    return VIDEO_THEMES[id as VideoThemeId];
+  }
+  const resolved = resolveThemeTokens(id);
+  const t = resolved.tokens;
+  const radiusPx = t.surface.radius <= 0 ? 0 : Math.round(t.surface.radius * 14);
+  return {
+    id: DEFAULT_VIDEO_THEME_ID,
+    label: resolved.label,
+    mode: t.mode,
+    bg: {
+      kind: t.bg.kind,
+      start: t.bg.stopA ?? t.color.bg0,
+      end: t.bg.stopB ?? t.color.bg0,
+      grid: t.bg.grid,
+      gridStep: t.bg.gridStep,
+      grain: t.bg.grain,
+      rules: t.bg.rules,
+      vignette: t.bg.vignette,
+      blobs: (t.bg.blobs ?? 0) > 0,
+      particles: (t.bg.particles ?? 0) > 0,
+      blobPrimary: withAlpha(t.color.amber, 0.08),
+      blobSecondary: withAlpha(t.color.violet, 0.09),
+      blobWarm: withAlpha(t.color.magenta, 0.07),
+      particle: withAlpha(t.color.cyan, 0.3),
+    },
+    fonts: {
+      display: resolved.fonts.display,
+      body: resolved.fonts.body,
+      mono: resolved.fonts.mono,
+      displayWeight: t.font.displayWeight,
+      bodyWeight: t.font.bodyWeight,
+      kickerWeight: t.font.kickerWeight,
+    },
+    surface: {
+      fill: t.surface.fill,
+      fillActive: t.surface.fillAlt,
+      border: t.color.line,
+      borderActive: pal(t.header.rule, t.color),
+      radius: radiusPx,
+      strokeWidth: t.surface.stroke,
+      activeStrokeWidth: t.surface.activeStroke ?? t.surface.stroke + 0.8,
+      hardShadow: t.surface.hardShadow,
+    },
+    glow: t.glow,
+    colors: {
+      accentPrimary: t.color.cyan,
+      accentSecondary: t.color.blue,
+      accentWarm: t.color.amber,
+      textPrimary: t.color.ink,
+      textSecondary: t.color.dim,
+      textMuted: t.color.faint,
+      badgeText: t.surface.chipInk ?? t.color.bg0,
+      captionBg: t.caption.fill,
+      captionBorder: t.caption.stroke,
+      captionInk: pal(t.caption.ink, t.color),
+    },
+  };
 }
