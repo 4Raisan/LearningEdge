@@ -1,5 +1,4 @@
 import Konva from "konva";
-import { THEME } from "./theme";
 import type { SceneVisual, SentenceCue, VisualStageBox } from "./types";
 import {
   clamp01,
@@ -122,11 +121,11 @@ function drawStageFrame(
 ): void {
   ctx.save();
   ctx.globalAlpha = 0.9 * introP;
-  roundedRectPath(ctx, box.x, box.y, box.width, box.height, 16);
+  roundedRectPath(ctx, box.x, box.y, box.width, box.height, palette.radius);
   ctx.fillStyle = palette.surface;
   ctx.fill();
   ctx.strokeStyle = palette.border;
-  ctx.lineWidth = 1.4;
+  ctx.lineWidth = palette.strokeWidth;
   ctx.stroke();
 
   // Subtle corner accent ticks
@@ -162,21 +161,33 @@ function renderKineticTitle(
 
   drawLogoReveal(ctx, cx, cy, ringR, palette.accentPrimary, palette.accentWarm, timeSec, 0.08, iconName);
 
-  // Orbiting subtle nodes
+  // Orbiting subtle nodes (only when glow > 0; editorial crisp frame when glow === 0)
   const orbitP = easeOutCubic(seg(timeSec, 0.4, 1.1));
   if (orbitP > 0.02) {
-    const orbitColors = [palette.accentPrimary, palette.accentSecondary, palette.accentWarm];
-    for (let i = 0; i < 6; i++) {
-      const a = -Math.PI / 2 + (i * Math.PI) / 3 + timeSec * 0.25;
-      const rr = ringR * 1.5;
-      drawGlowNode(
-        ctx,
-        cx + Math.cos(a) * rr,
-        cy + Math.sin(a) * rr,
-        3.2,
-        orbitColors[i % orbitColors.length],
-        orbitP * 0.85,
-      );
+    if (palette.glow > 0) {
+      const orbitColors = [palette.accentPrimary, palette.accentSecondary, palette.accentWarm];
+      for (let i = 0; i < 6; i++) {
+        const a = -Math.PI / 2 + (i * Math.PI) / 3 + timeSec * 0.25;
+        const rr = ringR * 1.5;
+        drawGlowNode(
+          ctx,
+          cx + Math.cos(a) * rr,
+          cy + Math.sin(a) * rr,
+          3.2,
+          orbitColors[i % orbitColors.length],
+          orbitP * 0.85,
+          palette.glow,
+        );
+      }
+    } else {
+      ctx.save();
+      ctx.globalAlpha = orbitP * 0.35;
+      ctx.strokeStyle = palette.border;
+      ctx.lineWidth = palette.strokeWidth;
+      ctx.beginPath();
+      ctx.arc(cx, cy, ringR * 1.42, 0, Math.PI * 2 * orbitP);
+      ctx.stroke();
+      ctx.restore();
     }
   }
 
@@ -188,7 +199,7 @@ function renderKineticTitle(
       visual.eyebrow.toUpperCase(),
       cx,
       textY,
-      `700 14px ${THEME.fontFamily}`,
+      `${palette.kickerWeight} 14px ${palette.bodyFont}`,
       palette.accentWarm,
       ep,
       "center",
@@ -202,7 +213,7 @@ function renderKineticTitle(
     visual.headline,
     cx,
     textY,
-    `800 ${headlineSize}px ${THEME.fontFamily}`,
+    `${palette.displayWeight} ${headlineSize}px ${palette.displayFont}`,
     palette.textPrimary,
     timeSec,
     { start: 0.3, stagger: 0.06, dur: 0.45, align: "center" },
@@ -220,7 +231,8 @@ function renderKineticTitle(
       palette.surfaceActive,
       clamp01(ap),
       15,
-      THEME.fontFamily,
+      palette.bodyFont,
+      Math.min(10, palette.radius),
     );
     textY += compact ? 38 : 44;
   }
@@ -240,7 +252,8 @@ function renderKineticTitle(
         palette.surfaceActive,
         cp,
         14,
-        THEME.fontFamily,
+        palette.bodyFont,
+        Math.min(10, palette.radius),
       );
     });
   }
@@ -439,7 +452,7 @@ function renderDiagram(
       drawFlowPath(ctx, pts, timeSec + idx * 0.2, edgeColor, 0.45, 2.2);
       const travel = (timeSec * 0.65 + idx * 0.31) % 1;
       const [px, py] = samplePolylinePoint(pts, travel);
-      drawGlowNode(ctx, px, py, 3.8, palette.accentWarm, 0.95);
+      drawGlowNode(ctx, px, py, 3.8, palette.accentWarm, 0.95, palette.glow);
     }
 
     if (edge.label && rev > 0.45) {
@@ -466,37 +479,37 @@ function renderDiagram(
 
     ctx.save();
     ctx.globalAlpha = cueState.revealed ? Math.max(0.32, rev) : 0.25;
-    roundedRectPath(ctx, rx, ry, geom.w, geom.h, 12);
+    roundedRectPath(ctx, rx, ry, geom.w, geom.h, Math.min(12, palette.radius));
     ctx.fillStyle = cueState.active ? palette.surfaceActive : palette.bgStart;
     ctx.fill();
     ctx.strokeStyle = cueState.active ? palette.accentWarm : col;
-    ctx.lineWidth = cueState.active ? 2.4 : 1.5;
+    ctx.lineWidth = cueState.active ? palette.activeStrokeWidth : palette.strokeWidth;
     ctx.stroke();
 
     const iconName = resolveIconName(n.icon, `${n.label} ${n.sublabel ?? ""}`, idx);
     drawVectorIcon(ctx, iconName, geom.x, ry + 26, 26, col, rev);
 
-    ctx.font = `700 17px ${THEME.fontFamily}`;
+    ctx.font = `${palette.displayWeight} 17px ${palette.displayFont}`;
     ctx.fillStyle = palette.textPrimary;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
     ctx.fillText(n.label, geom.x, ry + 48, geom.w - 16);
 
     if (n.sublabel) {
-      ctx.font = `500 14px ${THEME.fontFamily}`;
+      ctx.font = `${palette.bodyWeight} 14px ${palette.bodyFont}`;
       ctx.fillStyle = palette.textMuted;
       ctx.fillText(n.sublabel, geom.x, ry + 72, geom.w - 16);
     }
     ctx.restore();
 
     if (cueState.active) {
-      drawHighlightBox(ctx, rx - 3, ry - 3, geom.w + 6, geom.h + 6, palette.accentWarm, cueState.progress, 0.85, 14);
+      drawHighlightBox(ctx, rx - 3, ry - 3, geom.w + 6, geom.h + 6, palette.accentWarm, cueState.progress, 0.85, palette.radius);
     }
   });
 
   // Draw edge labels after nodes so chips remain crisp and never clipped behind boxes
   for (const lbl of pendingEdgeLabels) {
-    drawChipLabel(ctx, lbl.label, lbl.x, lbl.y, lbl.color, palette.bgStart, lbl.alpha, 12, THEME.fontFamily);
+    drawChipLabel(ctx, lbl.label, lbl.x, lbl.y, lbl.color, palette.bgStart, lbl.alpha, 12, palette.bodyFont, Math.min(10, palette.radius));
   }
 
   if (visual.callout) {
@@ -510,7 +523,8 @@ function renderDiagram(
       palette.surfaceActive,
       cp,
       14,
-      THEME.fontFamily,
+      palette.bodyFont,
+      Math.min(10, palette.radius),
     );
   }
 }
@@ -529,7 +543,7 @@ function renderChart(
       visual.title,
       box.x + box.width / 2,
       titleY,
-      `700 20px ${THEME.fontFamily}`,
+      `${palette.displayWeight} 20px ${palette.displayFont}`,
       palette.textPrimary,
       seg(timeSec, 0.05, 0.42),
       "center",
@@ -554,7 +568,7 @@ function renderChart(
       timeSec,
       0.25,
       palette,
-      THEME.fontFamily,
+      palette.bodyFont,
     );
   } else if (chartType === "donut" || (visual.percent !== null && visual.percent !== undefined)) {
     const pct = Math.max(0, Math.min(100, visual.percent ?? 75));
@@ -564,14 +578,14 @@ function renderChart(
     const p = seg(timeSec, 0.2, 1.35);
 
     drawDonutGauge(ctx, cx, cy, r, pct / 100, p, palette.accentPrimary, palette.border, 14);
-    drawCountUp(ctx, pct, cx, cy, `800 34px ${THEME.fontFamily}`, palette.textPrimary, p, {
+    drawCountUp(ctx, pct, cx, cy, `${palette.displayWeight} 34px ${palette.displayFont}`, palette.textPrimary, p, {
       suffix: "%",
     });
 
     if (visual.metric_label) {
       ctx.save();
       ctx.globalAlpha = easeOutCubic(seg(timeSec, 0.5, 1.0));
-      ctx.font = `600 18px ${THEME.fontFamily}`;
+      ctx.font = `${palette.bodyWeight} 18px ${palette.bodyFont}`;
       ctx.fillStyle = palette.textSecondary;
       ctx.textAlign = "center";
       ctx.textBaseline = "top";
@@ -588,14 +602,14 @@ function renderChart(
     drawGlowRing(ctx, cx, cy, r * 1.24, palette.accentSecondary, 0.35, 1.5);
 
     const val = visual.metric_value ?? 100;
-    drawCountUp(ctx, val, cx, cy, `800 36px ${THEME.fontFamily}`, palette.accentWarm, p, {
+    drawCountUp(ctx, val, cx, cy, `${palette.displayWeight} 36px ${palette.displayFont}`, palette.accentWarm, p, {
       prefix: visual.metric_prefix ?? "",
       suffix: visual.metric_suffix ?? "",
     });
     if (visual.metric_label) {
       ctx.save();
       ctx.globalAlpha = easeOutCubic(seg(timeSec, 0.45, 0.95));
-      ctx.font = `600 18px ${THEME.fontFamily}`;
+      ctx.font = `${palette.bodyWeight} 18px ${palette.bodyFont}`;
       ctx.fillStyle = palette.textSecondary;
       ctx.textAlign = "center";
       ctx.textBaseline = "top";
@@ -614,7 +628,8 @@ function renderChart(
       palette.surfaceActive,
       easeOutCubic(seg(timeSec, 0.9, 1.4)),
       14,
-      THEME.fontFamily,
+      palette.bodyFont,
+      Math.min(10, palette.radius),
     );
   }
 }
@@ -642,7 +657,7 @@ function renderMetaphor(
   if (linkP > 0.85) {
     drawFlowPath(ctx, bridge, timeSec, palette.accentPrimary, 0.5, 2.2);
     const [px, py] = samplePolylinePoint(bridge, (timeSec * 0.7) % 1);
-    drawGlowNode(ctx, px, py, 4.2, palette.accentWarm, 0.95);
+    drawGlowNode(ctx, px, py, 4.2, palette.accentWarm, 0.95, palette.glow);
   }
   if (visual.connector_label && linkP > 0.4) {
     drawChipLabel(
@@ -654,7 +669,8 @@ function renderMetaphor(
       palette.bgStart,
       linkP,
       14,
-      THEME.fontFamily,
+      palette.bodyFont,
+      Math.min(10, palette.radius),
     );
   }
 
@@ -664,7 +680,7 @@ function renderMetaphor(
   drawVectorIcon(ctx, leftIcon, leftX, cy, r * 0.98, palette.accentPrimary, clamp01(lp));
   ctx.save();
   ctx.globalAlpha = clamp01(lp);
-  ctx.font = `700 18px ${THEME.fontFamily}`;
+  ctx.font = `${palette.displayWeight} 18px ${palette.displayFont}`;
   ctx.fillStyle = palette.textPrimary;
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
@@ -694,7 +710,7 @@ function renderMetaphor(
   drawVectorIcon(ctx, rightIcon, rightX, cy, r * 0.98, palette.accentSecondary, clamp01(rp));
   ctx.save();
   ctx.globalAlpha = clamp01(rp);
-  ctx.font = `700 18px ${THEME.fontFamily}`;
+  ctx.font = `${palette.displayWeight} 18px ${palette.displayFont}`;
   ctx.fillStyle = palette.textPrimary;
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
@@ -711,7 +727,8 @@ function renderMetaphor(
       palette.surfaceActive,
       easeOutCubic(seg(timeSec, 0.5, 1.0)),
       14,
-      THEME.fontFamily,
+      palette.bodyFont,
+      Math.min(10, palette.radius),
     );
   }
 }
@@ -771,7 +788,8 @@ function renderSvgSketch(
       palette.surfaceActive,
       easeOutCubic(seg(timeSec, 0.55, 1.05)),
       15,
-      THEME.fontFamily,
+      palette.bodyFont,
+      Math.min(10, palette.radius),
     );
   }
 }
