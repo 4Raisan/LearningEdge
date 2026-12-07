@@ -49,16 +49,6 @@ function rawCanvas2d(konvaCtx: Konva.Context): CanvasRenderingContext2D {
     (konvaCtx as unknown as CanvasRenderingContext2D);
 }
 
-function resolveThemeName(explicit?: string): string {
-  if (explicit === "light" || explicit === "forest" || explicit === "night") {
-    return explicit;
-  }
-  const bg = THEME.colors.bg.toLowerCase();
-  if (bg.startsWith("#f5") || bg.startsWith("#ff")) return "light";
-  if (bg.startsWith("#1028") || bg.startsWith("#071")) return "forest";
-  return "night";
-}
-
 function templateDisplayName(tpl: SceneTemplate): string {
   switch (tpl) {
     case "concept_reveal":
@@ -125,15 +115,17 @@ function renderCardInteriorToCanvas(
   const padY = isCompactVisualCard ? 13 : 16;
 
   // Card surface
-  roundedRectPath(ctx, 0, 0, pos.width, pos.height, 14);
+  const cardRadius = palette.radius;
+  roundedRectPath(ctx, 0, 0, pos.width, pos.height, cardRadius);
   ctx.fillStyle = isActive ? palette.surfaceActive : palette.surface;
   ctx.fill();
   ctx.strokeStyle = isActive ? accentColor : palette.border;
-  ctx.lineWidth = isActive ? 2.4 : 1.3;
+  ctx.lineWidth = isActive ? palette.activeStrokeWidth : palette.strokeWidth;
   ctx.stroke();
 
   if (isColumnCard || isCompactVisualCard) {
-    roundedRectPath(ctx, 14, 0, Math.max(24, pos.width - 28), 4, 2);
+    const barInset = Math.min(14, Math.max(4, cardRadius));
+    roundedRectPath(ctx, barInset, 0, Math.max(24, pos.width - barInset * 2), 4, Math.min(2, cardRadius));
     ctx.fillStyle = accentColor;
     ctx.globalAlpha = isActive ? 0.95 : 0.65;
     ctx.fill();
@@ -144,14 +136,14 @@ function renderCardInteriorToCanvas(
       const lineH = Math.ceil(pos.badgeFontSize * 1.3);
       const badgeH = pos.badgeLines.length * Math.ceil(pos.badgeFontSize * 1.32) + 8;
       const badgeW = Math.max(96, pos.width - padX * 2 - 42);
-      roundedRectPath(ctx, padX, curY, badgeW, badgeH, 7);
+      roundedRectPath(ctx, padX, curY, badgeW, badgeH, Math.min(7, cardRadius));
       ctx.fillStyle = isActive ? accentColor : palette.surfaceActive;
       ctx.fill();
       ctx.strokeStyle = accentColor;
       ctx.lineWidth = 1;
       ctx.stroke();
 
-      ctx.font = `700 ${pos.badgeFontSize}px ${THEME.fontFamily}`;
+      ctx.font = `${palette.kickerWeight} ${pos.badgeFontSize}px ${palette.bodyFont}`;
       ctx.fillStyle = isActive ? palette.badgeText : accentColor;
       ctx.textBaseline = "top";
       pos.badgeLines.forEach((line, i) => {
@@ -163,7 +155,7 @@ function renderCardInteriorToCanvas(
     }
 
     const labelLH = Math.ceil(pos.labelFontSize * 1.32);
-    ctx.font = `700 ${pos.labelFontSize}px ${THEME.fontFamily}`;
+    ctx.font = `${palette.displayWeight} ${pos.labelFontSize}px ${palette.displayFont}`;
     ctx.fillStyle = palette.textPrimary;
     ctx.textBaseline = "top";
     const labelMaxW = pos.width - padX * 2 - (isCompactVisualCard && pos.badgeLines.length === 0 ? 44 : 0);
@@ -174,7 +166,7 @@ function renderCardInteriorToCanvas(
 
     if (pos.detailLines.length > 0) {
       const detailLH = Math.ceil(pos.detailFontSize * 1.3);
-      ctx.font = `${pos.detailFontSize}px ${THEME.fontFamily}`;
+      ctx.font = `${palette.bodyWeight} ${pos.detailFontSize}px ${palette.bodyFont}`;
       ctx.fillStyle = palette.textSecondary;
       pos.detailLines.forEach((line, i) => {
         ctx.fillText(line, padX, curY + i * detailLH, pos.width - padX * 2);
@@ -187,7 +179,7 @@ function renderCardInteriorToCanvas(
   const barGrad = ctx.createLinearGradient(0, 10, 0, pos.height - 10);
   barGrad.addColorStop(0, accentColor);
   barGrad.addColorStop(1, palette.accentSecondary);
-  roundedRectPath(ctx, 0, 10, 6, Math.max(16, pos.height - 20), 3);
+  roundedRectPath(ctx, 0, 10, 6, Math.max(16, pos.height - 20), Math.min(3, cardRadius));
   ctx.fillStyle = barGrad;
   ctx.fill();
 
@@ -195,14 +187,14 @@ function renderCardInteriorToCanvas(
   if (pos.badgeLines.length > 0) {
     const labelStr = template === "recap_ladder" ? `#${index + 1} · ${pos.badgeLines[0]}` : pos.badgeLines[0];
     const badgeW = Math.min(220, labelStr.length * 10.5 + 26);
-    roundedRectPath(ctx, padX, padY, badgeW, 28, 7);
+    roundedRectPath(ctx, padX, padY, badgeW, 28, Math.min(7, cardRadius));
     ctx.fillStyle = isActive ? accentColor : palette.surfaceActive;
     ctx.fill();
     ctx.strokeStyle = accentColor;
     ctx.lineWidth = 1;
     ctx.stroke();
 
-    ctx.font = `700 ${pos.badgeFontSize}px ${THEME.fontFamily}`;
+    ctx.font = `${palette.kickerWeight} ${pos.badgeFontSize}px ${palette.bodyFont}`;
     ctx.fillStyle = isActive ? palette.badgeText : accentColor;
     ctx.textBaseline = "middle";
     ctx.textAlign = "center";
@@ -212,7 +204,7 @@ function renderCardInteriorToCanvas(
   }
 
   const labelLH = Math.ceil(pos.labelFontSize * 1.32);
-  ctx.font = `700 ${pos.labelFontSize}px ${THEME.fontFamily}`;
+  ctx.font = `${palette.displayWeight} ${pos.labelFontSize}px ${palette.displayFont}`;
   ctx.fillStyle = palette.textPrimary;
   ctx.textBaseline = "top";
   const labelW = Math.max(140, pos.width - padX * 2 - badgeOffset - 44);
@@ -223,7 +215,7 @@ function renderCardInteriorToCanvas(
   if (pos.detailLines.length > 0) {
     const labelH = Math.max(1, pos.labelLines.length) * labelLH;
     const detailLH = Math.ceil(pos.detailFontSize * 1.3);
-    ctx.font = `${pos.detailFontSize}px ${THEME.fontFamily}`;
+    ctx.font = `${palette.bodyWeight} ${pos.detailFontSize}px ${palette.bodyFont}`;
     ctx.fillStyle = palette.textSecondary;
     pos.detailLines.forEach((line, i) => {
       ctx.fillText(line, padX, padY + labelH + 8 + i * detailLH, pos.width - padX * 2);
@@ -250,13 +242,19 @@ function drawCardFast(
   ctx.save();
   ctx.globalAlpha = vis.opacity;
 
-  // Breathing outer glow halo when active (pure double stroke, zero slow shadowBlur)
-  if (vis.isActive) {
+  // Brutalist offset hard shadow or breathing outer glow halo (when glow > 0)
+  if (palette.hardShadow) {
+    ctx.save();
+    roundedRectPath(ctx, x + 5, y + 5, pos.width, pos.height, palette.radius);
+    ctx.fillStyle = palette.border;
+    ctx.fill();
+    ctx.restore();
+  } else if (vis.isActive && palette.glow > 0) {
     const pulse = 0.5 + 0.5 * Math.sin((timeMs / 1000) * 4.5);
     ctx.save();
-    roundedRectPath(ctx, x - 2, y - 2, pos.width + 4, pos.height + 4, 16);
+    roundedRectPath(ctx, x - 2, y - 2, pos.width + 4, pos.height + 4, palette.radius + 2);
     ctx.strokeStyle = accentColor;
-    ctx.globalAlpha = vis.opacity * (0.16 + pulse * 0.14);
+    ctx.globalAlpha = vis.opacity * (0.16 + pulse * 0.14) * Math.min(1, palette.glow);
     ctx.lineWidth = 7;
     ctx.stroke();
     ctx.restore();
@@ -368,7 +366,7 @@ export function renderSceneAtTime(
   const sceneTotal = options?.sceneTotal ?? 1;
   const lastCueEnd = cues.length > 0 ? cues[cues.length - 1].end_ms : 4000;
   const sceneDurationMs = options?.sceneDurationMs ?? Math.max(4000, lastCueEnd);
-  const palette = resolvePalette(resolveThemeName(options?.theme));
+  const palette = resolvePalette(options?.theme);
 
   if (stage.width() !== width) stage.width(width);
   if (stage.height() !== height) stage.height(height);
@@ -414,13 +412,13 @@ export function renderSceneAtTime(
         const kickerText = `${sceneTag}${templateDisplayName(scene.template)}`;
         ctx.save();
         const kx = width - THEME.safeMargin - 216;
-        roundedRectPath(ctx, kx, 34, 216, 34, 8);
+        roundedRectPath(ctx, kx, 34, 216, 34, Math.min(8, palette.radius));
         ctx.fillStyle = palette.surface;
         ctx.fill();
         ctx.strokeStyle = palette.border;
-        ctx.lineWidth = 1.2;
+        ctx.lineWidth = palette.strokeWidth;
         ctx.stroke();
-        ctx.font = `700 ${THEME.badgeFontSize - 1}px ${THEME.fontFamily}`;
+        ctx.font = `${palette.kickerWeight} ${THEME.badgeFontSize - 1}px ${palette.bodyFont}`;
         ctx.fillStyle = palette.accentPrimary;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
@@ -435,7 +433,7 @@ export function renderSceneAtTime(
             line,
             THEME.safeMargin,
             34 + idx * titleLH,
-            `700 ${THEME.titleFontSize}px ${THEME.fontFamily}`,
+            `${palette.displayWeight} ${THEME.titleFontSize}px ${palette.displayFont}`,
             palette.textPrimary,
             timeMs / 1000,
             { start: idx * 0.08, stagger: 0.045, dur: 0.4 }
@@ -449,7 +447,7 @@ export function renderSceneAtTime(
           const subLH = Math.ceil(THEME.subtitleFontSize * 1.3);
           ctx.save();
           ctx.globalAlpha = easeOutCubic(introP);
-          ctx.font = `${THEME.subtitleFontSize}px ${THEME.fontFamily}`;
+          ctx.font = `${palette.bodyWeight} ${THEME.subtitleFontSize}px ${palette.bodyFont}`;
           ctx.fillStyle = palette.textMuted;
           ctx.textBaseline = "top";
           layout.subtitleLines.forEach((line, i) => {
@@ -501,7 +499,7 @@ export function renderSceneAtTime(
                 palette.accentWarm,
                 vis.revealProgress,
                 0.7,
-                14
+                palette.radius
               );
             }
           });
@@ -558,7 +556,8 @@ export function renderSceneAtTime(
               palette.bgStart,
               easeOutCubic(introP),
               13,
-              THEME.fontFamily
+              palette.bodyFont,
+              Math.min(10, palette.radius)
             );
           }
           layout.positionedItems.forEach((pos, idx) => {
@@ -614,9 +613,9 @@ export function renderSceneAtTime(
               const nodeY = pos.y + 28 + vis.slideY;
 
               ctx.save();
-              if (vis.isActive) {
+              if (vis.isActive && palette.glow > 0) {
                 const haloR = 13 + 3.5 * Math.sin((timeMs / 1000) * 5);
-                ctx.globalAlpha = 0.28;
+                ctx.globalAlpha = 0.28 * Math.min(1, palette.glow);
                 ctx.fillStyle = palette.accentWarm;
                 ctx.beginPath();
                 ctx.arc(spineX, nodeY, haloR, 0, Math.PI * 2);
@@ -661,9 +660,9 @@ export function renderSceneAtTime(
               const centerX = pos.x + Math.floor(pos.width / 2);
 
               ctx.save();
-              if (vis.isActive) {
+              if (vis.isActive && palette.glow > 0) {
                 const haloR = 14 + 4 * Math.sin((timeMs / 1000) * 5);
-                ctx.globalAlpha = 0.28;
+                ctx.globalAlpha = 0.28 * Math.min(1, palette.glow);
                 ctx.fillStyle = palette.accentWarm;
                 ctx.beginPath();
                 ctx.arc(centerX, spineY, haloR, 0, Math.PI * 2);
@@ -688,7 +687,7 @@ export function renderSceneAtTime(
 
               if (pos.item.badge) {
                 ctx.globalAlpha = Math.max(0.35, vis.opacity);
-                ctx.font = `700 ${THEME.labelFontSize}px ${THEME.fontFamily}`;
+                ctx.font = `${palette.displayWeight} ${THEME.labelFontSize}px ${palette.displayFont}`;
                 ctx.fillStyle = vis.isActive ? palette.accentWarm : palette.accentPrimary;
                 ctx.textAlign = "center";
                 ctx.textBaseline = "top";
@@ -707,14 +706,14 @@ export function renderSceneAtTime(
           if (caption) {
             const capY = height - THEME.captionZoneHeight + 8;
             ctx.save();
-            roundedRectPath(ctx, THEME.safeMargin, capY, width - THEME.safeMargin * 2, 62, 10);
+            roundedRectPath(ctx, THEME.safeMargin, capY, width - THEME.safeMargin * 2, 62, Math.min(10, palette.radius));
             ctx.fillStyle = palette.captionBg;
             ctx.fill();
-            ctx.strokeStyle = palette.borderActive;
+            ctx.strokeStyle = palette.captionBorder;
             ctx.lineWidth = 1.2;
             ctx.stroke();
-            ctx.font = `18px ${THEME.fontFamily}`;
-            ctx.fillStyle = "#f8fafc";
+            ctx.font = `${palette.bodyWeight} 18px ${palette.bodyFont}`;
+            ctx.fillStyle = palette.captionInk;
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
             ctx.fillText(caption, width / 2, capY + 32, width - THEME.safeMargin * 2 - 32);
