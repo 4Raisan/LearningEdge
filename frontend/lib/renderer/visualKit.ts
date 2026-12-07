@@ -1,14 +1,40 @@
 // Motion graphics visual kit ported from Qoder Motion Studio for Konva & headless Canvas rendering.
+import {
+  resolveVideoTheme,
+  VIDEO_THEMES,
+  type VideoBackdropKind,
+  type VideoTheme,
+  type VideoThemeId,
+} from "./theme";
 
 export interface MotionPalette {
   name: string;
+  mode: "light" | "dark";
+  bgKind: VideoBackdropKind;
   bgStart: string;
   bgEnd: string;
   gridLine: string;
+  gridStep: number;
+  grain: number;
+  rules: string;
+  vignette: number;
+  blobs: boolean;
+  particles: boolean;
   blobPrimary: string;
   blobSecondary: string;
   blobWarm: string;
   particle: string;
+  displayFont: string;
+  bodyFont: string;
+  monoFont: string;
+  displayWeight: number;
+  bodyWeight: number;
+  kickerWeight: number;
+  radius: number;
+  strokeWidth: number;
+  activeStrokeWidth: number;
+  hardShadow: boolean;
+  glow: number;
   accentPrimary: string;
   accentSecondary: string;
   accentWarm: string;
@@ -21,80 +47,69 @@ export interface MotionPalette {
   textMuted: string;
   badgeText: string;
   captionBg: string;
+  captionBorder: string;
+  captionInk: string;
 }
 
-export const MOTION_PALETTES: Record<string, MotionPalette> = {
-  night: {
-    name: "night",
-    bgStart: "#090d1a",
-    bgEnd: "#0f172a",
-    gridLine: "rgba(148, 163, 184, 0.06)",
-    blobPrimary: "rgba(56, 189, 248, 0.14)",
-    blobSecondary: "rgba(129, 140, 248, 0.13)",
-    blobWarm: "rgba(251, 191, 36, 0.08)",
-    particle: "rgba(125, 211, 252, 0.34)",
-    accentPrimary: "#38bdf8",
-    accentSecondary: "#818cf8",
-    accentWarm: "#fbbf24",
-    surface: "rgba(15, 23, 42, 0.84)",
-    surfaceActive: "rgba(23, 37, 68, 0.94)",
-    border: "rgba(148, 163, 184, 0.24)",
-    borderActive: "#38bdf8",
-    textPrimary: "#f8fafc",
-    textSecondary: "#cbd5e1",
-    textMuted: "#94a3b8",
-    badgeText: "#082f49",
-    captionBg: "rgba(9, 13, 26, 0.88)",
-  },
-  light: {
-    name: "light",
-    bgStart: "#f8fafc",
-    bgEnd: "#eef2f6",
-    gridLine: "rgba(15, 23, 42, 0.05)",
-    blobPrimary: "rgba(2, 132, 199, 0.09)",
-    blobSecondary: "rgba(79, 70, 229, 0.08)",
-    blobWarm: "rgba(217, 119, 6, 0.06)",
-    particle: "rgba(2, 132, 199, 0.22)",
-    accentPrimary: "#0284c7",
-    accentSecondary: "#4f46e5",
-    accentWarm: "#d97706",
-    surface: "rgba(255, 255, 255, 0.94)",
-    surfaceActive: "#ffffff",
-    border: "rgba(15, 23, 42, 0.14)",
-    borderActive: "#0284c7",
-    textPrimary: "#0f172a",
-    textSecondary: "#334155",
-    textMuted: "#64748b",
-    badgeText: "#ffffff",
-    captionBg: "rgba(15, 23, 42, 0.88)",
-  },
-  forest: {
-    name: "forest",
-    bgStart: "#071410",
-    bgEnd: "#0d221c",
-    gridLine: "rgba(167, 243, 208, 0.06)",
-    blobPrimary: "rgba(52, 211, 153, 0.14)",
-    blobSecondary: "rgba(45, 212, 191, 0.12)",
-    blobWarm: "rgba(251, 191, 36, 0.08)",
-    particle: "rgba(110, 231, 183, 0.34)",
-    accentPrimary: "#34d399",
-    accentSecondary: "#2dd4bf",
-    accentWarm: "#fbbf24",
-    surface: "rgba(10, 28, 22, 0.86)",
-    surfaceActive: "rgba(16, 46, 37, 0.94)",
-    border: "rgba(110, 231, 183, 0.22)",
-    borderActive: "#34d399",
-    textPrimary: "#ecfdf5",
-    textSecondary: "#bbf7d0",
-    textMuted: "#86efac",
-    badgeText: "#052e16",
-    captionBg: "rgba(6, 18, 14, 0.90)",
-  },
+function themeToPalette(t: VideoTheme): MotionPalette {
+  return {
+    name: t.id,
+    mode: t.mode,
+    bgKind: t.bg.kind,
+    bgStart: t.bg.start,
+    bgEnd: t.bg.end,
+    gridLine: t.bg.grid ?? "rgba(148, 163, 184, 0.06)",
+    gridStep: t.bg.gridStep ?? 72,
+    grain: t.bg.grain ?? 0,
+    rules: t.bg.rules ?? "",
+    vignette: t.bg.vignette ?? 0,
+    blobs: t.bg.blobs,
+    particles: t.bg.particles,
+    blobPrimary: t.bg.blobPrimary ?? "rgba(56, 189, 248, 0.12)",
+    blobSecondary: t.bg.blobSecondary ?? "rgba(129, 140, 248, 0.11)",
+    blobWarm: t.bg.blobWarm ?? "rgba(251, 191, 36, 0.07)",
+    particle: t.bg.particle ?? "rgba(125, 211, 252, 0.30)",
+    displayFont: t.fonts.display,
+    bodyFont: t.fonts.body,
+    monoFont: t.fonts.mono,
+    displayWeight: t.fonts.displayWeight,
+    bodyWeight: t.fonts.bodyWeight,
+    kickerWeight: t.fonts.kickerWeight,
+    radius: t.surface.radius,
+    strokeWidth: t.surface.strokeWidth,
+    activeStrokeWidth: t.surface.activeStrokeWidth,
+    hardShadow: Boolean(t.surface.hardShadow),
+    glow: t.glow,
+    accentPrimary: t.colors.accentPrimary,
+    accentSecondary: t.colors.accentSecondary,
+    accentWarm: t.colors.accentWarm,
+    surface: t.surface.fill,
+    surfaceActive: t.surface.fillActive,
+    border: t.surface.border,
+    borderActive: t.surface.borderActive,
+    textPrimary: t.colors.textPrimary,
+    textSecondary: t.colors.textSecondary,
+    textMuted: t.colors.textMuted,
+    badgeText: t.colors.badgeText,
+    captionBg: t.colors.captionBg,
+    captionBorder: t.colors.captionBorder,
+    captionInk: t.colors.captionInk,
+  };
+}
+
+export const MOTION_PALETTES: Record<VideoThemeId, MotionPalette> = {
+  paper: themeToPalette(VIDEO_THEMES.paper),
+  midnight: themeToPalette(VIDEO_THEMES.midnight),
+  chalk: themeToPalette(VIDEO_THEMES.chalk),
+  blueprint: themeToPalette(VIDEO_THEMES.blueprint),
+  "warm-print": themeToPalette(VIDEO_THEMES["warm-print"]),
+  brutalist: themeToPalette(VIDEO_THEMES.brutalist),
+  forest: themeToPalette(VIDEO_THEMES.forest),
 };
 
 export function resolvePalette(themeName?: string): MotionPalette {
-  const key = (themeName ?? "night").toLowerCase();
-  return MOTION_PALETTES[key] ?? MOTION_PALETTES.night;
+  const theme = resolveVideoTheme(themeName);
+  return MOTION_PALETTES[theme.id] ?? MOTION_PALETTES.midnight;
 }
 
 export function clamp01(v: number): number {
@@ -161,6 +176,69 @@ export function roundedRectPath(
 
 const bgCache = new Map<string, HTMLCanvasElement>();
 const blobSpriteCache = new Map<string, HTMLCanvasElement[]>();
+let cachedGrainTile: HTMLCanvasElement | null = null;
+
+function getGrainTile(ctx: CanvasRenderingContext2D): HTMLCanvasElement | null {
+  if (cachedGrainTile) return cachedGrainTile;
+  const size = 256;
+  const off = createOffscreenCanvas(ctx, size, size);
+  if (!off) return null;
+  const octx = off.getContext("2d");
+  if (!octx || typeof octx.createImageData !== "function") return null;
+  const img = octx.createImageData(size, size);
+  let s = 20240607;
+  for (let i = 0; i < img.data.length; i += 4) {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    const v = s >>> 24;
+    img.data[i] = v;
+    img.data[i + 1] = v;
+    img.data[i + 2] = v;
+    img.data[i + 3] = 255;
+  }
+  octx.putImageData(img, 0, 0);
+  cachedGrainTile = off;
+  return off;
+}
+
+function drawGrainOverlay(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  amount: number,
+  composite: GlobalCompositeOperation,
+): void {
+  if (amount <= 0) return;
+  const tile = getGrainTile(ctx);
+  if (!tile) return;
+  ctx.save();
+  try {
+    const pattern = ctx.createPattern(tile, "repeat");
+    if (pattern) {
+      ctx.globalAlpha = amount;
+      ctx.globalCompositeOperation = composite;
+      ctx.fillStyle = pattern;
+      ctx.fillRect(0, 0, width, height);
+    }
+  } finally {
+    ctx.restore();
+  }
+}
+
+function drawVignette(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  amount: number,
+): void {
+  if (amount <= 0) return;
+  const rInner = Math.min(width, height) * 0.34;
+  const rOuter = Math.hypot(width, height) * 0.62;
+  const g = ctx.createRadialGradient(width / 2, height / 2, rInner, width / 2, height / 2, rOuter);
+  g.addColorStop(0, "rgba(0,0,0,0)");
+  g.addColorStop(1, `rgba(0,0,0,${amount})`);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, width, height);
+}
 
 export function createOffscreenCanvas(
   ctx: CanvasRenderingContext2D,
@@ -255,38 +333,118 @@ export function drawMotionBackdrop(
     ctx.fillRect(0, 0, width, height);
   }
 
-  // Two ambient moving glow blobs using pre-baked radial sprites
-  const blobs = [
-    {
-      cx: width * (0.22 + 0.06 * Math.sin(t * 0.35)),
-      cy: height * (0.26 + 0.05 * Math.cos(t * 0.28)),
-      r: Math.min(width, height) * 0.32,
-      color: palette.blobPrimary,
-    },
-    {
-      cx: width * (0.8 + 0.05 * Math.cos(t * 0.31)),
-      cy: height * (0.74 + 0.06 * Math.sin(t * 0.24)),
-      r: Math.min(width, height) * 0.3,
-      color: palette.blobSecondary,
-    },
-  ];
+  if (palette.bgKind === "paper") {
+    if (palette.rules) {
+      const step = 64;
+      const oy = (t * 4) % step;
+      ctx.save();
+      ctx.strokeStyle = palette.rules;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let y = oy - step; y < height; y += step) {
+        ctx.moveTo(0, y);
+        ctx.lineTo(width, y);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+    drawGrainOverlay(ctx, width, height, palette.grain, "multiply");
+    drawVignette(ctx, width, height, palette.vignette);
+    return;
+  }
 
-  const sprites = getCachedBlobSprites(ctx, palette);
-  if (sprites) {
-    blobs.forEach((blob, idx) => {
-      ctx.drawImage(sprites[idx], blob.cx - blob.r, blob.cy - blob.r, blob.r * 2, blob.r * 2);
-    });
-  } else {
-    for (const blob of blobs) {
-      const rg = ctx.createRadialGradient(blob.cx, blob.cy, 0, blob.cx, blob.cy, blob.r);
-      rg.addColorStop(0, blob.color);
-      rg.addColorStop(1, "rgba(0,0,0,0)");
+  if (palette.bgKind === "blueprint") {
+    const step = Math.max(40, palette.gridStep);
+    const major = step * 5;
+    const ox = (t * 5) % step;
+    ctx.save();
+    ctx.strokeStyle = palette.gridLine;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = ox; x < width; x += step) {
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, height);
+    }
+    for (let y = 0; y < height; y += step) {
+      ctx.moveTo(0, y);
+      ctx.lineTo(width, y);
+    }
+    ctx.stroke();
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    for (let x = ox; x < width; x += major) {
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, height);
+    }
+    for (let y = 0; y < height; y += major) {
+      ctx.moveTo(0, y);
+      ctx.lineTo(width, y);
+    }
+    ctx.stroke();
+    ctx.restore();
+    drawVignette(ctx, width, height, palette.vignette);
+    return;
+  }
+
+  if (palette.bgKind === "chalk") {
+    ctx.save();
+    for (const [sx, sy, sr] of [
+      [0.25, 0.3, 0.5],
+      [0.7, 0.66, 0.55],
+      [0.52, 0.18, 0.4],
+    ]) {
+      const x = width * sx + Math.sin(t * 0.1 + sx * 9) * width * 0.03;
+      const y = height * sy + Math.cos(t * 0.08 + sy * 7) * height * 0.03;
+      const rg = ctx.createRadialGradient(x, y, 0, x, y, width * sr);
+      rg.addColorStop(0, "rgba(255,255,255,0.045)");
+      rg.addColorStop(1, "rgba(255,255,255,0)");
       ctx.fillStyle = rg;
-      ctx.fillRect(blob.cx - blob.r, blob.cy - blob.r, blob.r * 2, blob.r * 2);
+      ctx.fillRect(0, 0, width, height);
+    }
+    ctx.restore();
+    drawGrainOverlay(ctx, width, height, palette.grain, "overlay");
+    drawVignette(ctx, width, height, palette.vignette);
+    return;
+  }
+
+  if (palette.bgKind === "flat") {
+    drawVignette(ctx, width, height, palette.vignette);
+    return;
+  }
+
+  // "aurora" backdrop: optional moving glow blobs + hairline grid + optional particles
+  if (palette.blobs) {
+    const blobs = [
+      {
+        cx: width * (0.22 + 0.06 * Math.sin(t * 0.35)),
+        cy: height * (0.26 + 0.05 * Math.cos(t * 0.28)),
+        r: Math.min(width, height) * 0.32,
+        color: palette.blobPrimary,
+      },
+      {
+        cx: width * (0.8 + 0.05 * Math.cos(t * 0.31)),
+        cy: height * (0.74 + 0.06 * Math.sin(t * 0.24)),
+        r: Math.min(width, height) * 0.3,
+        color: palette.blobSecondary,
+      },
+    ];
+
+    const sprites = getCachedBlobSprites(ctx, palette);
+    if (sprites) {
+      blobs.forEach((blob, idx) => {
+        ctx.drawImage(sprites[idx], blob.cx - blob.r, blob.cy - blob.r, blob.r * 2, blob.r * 2);
+      });
+    } else {
+      for (const blob of blobs) {
+        const rg = ctx.createRadialGradient(blob.cx, blob.cy, 0, blob.cx, blob.cy, blob.r);
+        rg.addColorStop(0, blob.color);
+        rg.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = rg;
+        ctx.fillRect(blob.cx - blob.r, blob.cy - blob.r, blob.r * 2, blob.r * 2);
+      }
     }
   }
 
-  // Slow drifting hairline grid (single vectorized path)
   const cell = Math.max(64, Math.round(Math.min(width, height) / 11));
   const ox = (t * 8) % cell;
   const oy = (t * 5) % cell;
@@ -305,25 +463,26 @@ export function drawMotionBackdrop(
   ctx.stroke();
   ctx.restore();
 
-  // Pulsing ambient particles
-  ctx.save();
-  const particleCount = 22;
-  for (let i = 0; i < particleCount; i++) {
-    const seedA = Math.sin(i * 12.9898) * 43758.5453;
-    const fx = seedA - Math.floor(seedA);
-    const seedB = Math.sin(i * 78.233 + 1.7) * 24634.6345;
-    const fy = seedB - Math.floor(seedB);
-    const px = ((fx * width + t * (7 + (i % 5) * 2.2)) % (width + 40)) - 20;
-    const py = ((fy * height - t * (4 + (i % 3) * 1.8) + height * 4) % (height + 40)) - 20;
-    const pulse = 0.45 + 0.55 * Math.sin(t * (1.8 + (i % 4) * 0.45) + i * 1.1);
-    const radius = 1.5 + (i % 3) * 0.85;
-    ctx.globalAlpha = 0.24 + 0.46 * pulse;
-    ctx.fillStyle = i % 7 === 0 ? palette.accentWarm : palette.particle;
-    ctx.beginPath();
-    ctx.arc(px, py, radius, 0, Math.PI * 2);
-    ctx.fill();
+  if (palette.particles) {
+    ctx.save();
+    const particleCount = 22;
+    for (let i = 0; i < particleCount; i++) {
+      const seedA = Math.sin(i * 12.9898) * 43758.5453;
+      const fx = seedA - Math.floor(seedA);
+      const seedB = Math.sin(i * 78.233 + 1.7) * 24634.6345;
+      const fy = seedB - Math.floor(seedB);
+      const px = ((fx * width + t * (7 + (i % 5) * 2.2)) % (width + 40)) - 20;
+      const py = ((fy * height - t * (4 + (i % 3) * 1.8) + height * 4) % (height + 40)) - 20;
+      const pulse = 0.45 + 0.55 * Math.sin(t * (1.8 + (i % 4) * 0.45) + i * 1.1);
+      const radius = 1.5 + (i % 3) * 0.85;
+      ctx.globalAlpha = 0.24 + 0.46 * pulse;
+      ctx.fillStyle = i % 7 === 0 ? palette.accentWarm : palette.particle;
+      ctx.beginPath();
+      ctx.arc(px, py, radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
   }
-  ctx.restore();
 }
 
 export type VectorIconName =
@@ -962,16 +1121,27 @@ export function drawGlowNode(
   r: number,
   color: string,
   alpha = 1,
+  glowScale = 1,
 ): void {
   if (alpha <= 0.01 || r <= 0) return;
   ctx.save();
-  ctx.globalAlpha = alpha * 0.25;
+  if (glowScale <= 0) {
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(x, y, Math.max(2, r * 1.05), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+
+  ctx.globalAlpha = alpha * 0.25 * Math.min(1, glowScale);
   ctx.fillStyle = color;
   ctx.beginPath();
   ctx.arc(x, y, r * 2.6, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.globalAlpha = alpha * 0.55;
+  ctx.globalAlpha = alpha * 0.55 * Math.min(1, glowScale);
   ctx.beginPath();
   ctx.arc(x, y, r * 1.45, 0, Math.PI * 2);
   ctx.fill();
@@ -1274,6 +1444,7 @@ export function drawChipLabel(
   alpha = 1,
   fontSize = 15,
   fontFamily = "Segoe UI, Inter, Arial, sans-serif",
+  radius?: number,
 ): number {
   if (alpha <= 0.01 || !label.trim()) return 0;
   ctx.save();
@@ -1281,8 +1452,9 @@ export function drawChipLabel(
   const textW = ctx.measureText(label).width;
   const w = Math.min(340, textW + 26);
   const h = Math.max(28, fontSize + 13);
+  const chipRadius = radius === undefined ? h / 2 : Math.min(radius, h / 2);
   ctx.globalAlpha = alpha;
-  roundedRectPath(ctx, cx - w / 2, cy - h / 2, w, h, h / 2);
+  roundedRectPath(ctx, cx - w / 2, cy - h / 2, w, h, chipRadius);
   ctx.fillStyle = bgColor;
   ctx.fill();
   ctx.strokeStyle = color;
