@@ -1,5 +1,6 @@
 // Motion graphics visual kit for Konva & headless Canvas rendering.
 import {
+  isThemeRegistered,
   resolveThemeTokens,
   THEME_PRESETS,
   withAlpha,
@@ -175,6 +176,7 @@ export function resolvePalette(
     Boolean(overrides) ||
     Boolean(legacyColors) ||
     Boolean(options?.customThemes) ||
+    isThemeRegistered(resolved.id) ||
     !(resolved.id in THEME_PRESETS);
   if (!hasCustom && resolved.id in MOTION_PALETTES) {
     return MOTION_PALETTES[resolved.id as VideoThemeId];
