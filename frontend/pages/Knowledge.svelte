@@ -89,11 +89,19 @@
   showEdgeLabels=!showEdgeLabels;
   cy?.edges().toggleClass("show-label",showEdgeLabels);
  }
+ function clearSelection(){
+  hoveredNode="";
+  if(!selected){applyHighlight("");return}
+  selected="";thread="";question="";
+  cy?.elements().unselect();
+  applyHighlight("");
+  if(localDepth!=="all"){tick().then(draw)}
+ }
  async function selectSubject(id:string){
   subjectFilter=id;
   await tick();
-  if(!visibleModel.nodes.some(n=>n.data.id===selected)){
-   selected=visibleModel.nodes[0]?.data.id??selected;
+  if(selected&&!visibleModel.nodes.some(n=>n.data.id===selected)){
+   selected="";
    await tick();
   }
   draw();
@@ -119,13 +127,18 @@
  function fit(){cy?.resize();cy?.fit(undefined,48);updateLod()}
  function applyDefaultZoom(){
   if(!cy)return;
-  const targetZoom=Math.min(4.2,cy.zoom()*4);
-  const focusNode=selected?cy.getElementById(selected):cy.nodes().first();
+  if(!selected){
+   cy.fit(undefined,48);
+   updateLod();
+   return;
+  }
+  const focusNode=cy.getElementById(selected);
   if(focusNode&&focusNode.length){
+   const targetZoom=Math.min(4.2,cy.zoom()*4);
    cy.zoom({level:targetZoom,position:focusNode.position()});
    cy.center(focusNode);
   }else{
-   cy.zoom({level:targetZoom,renderedPosition:{x:cy.width()/2,y:cy.height()/2}});
+   cy.fit(undefined,48);
   }
   updateLod();
  }
@@ -219,7 +232,7 @@
      label:"data(label)",
      "z-index":30,
     }},
-    {selector:".dimmed",style:{opacity:0.15}},
+    {selector:".dimmed",style:{opacity:0.34}},
    ]
   });
   cy.one("layoutstop",applyDefaultZoom);
@@ -228,10 +241,10 @@
   cy.on("mouseover","node",e=>{hoveredNode=e.target.id();applyHighlight(hoveredNode)});
   cy.on("mouseout","node",()=>{hoveredNode="";applyHighlight(selected)});
   cy.on("tap","node",e=>focus(e.target.id()));
-  cy.on("tap",e=>{if(e.target===cy){hoveredNode="";applyHighlight(selected)}});
+  cy.on("tap",e=>{if(e.target===cy){clearSelection()}});
   if(selected&&cy.getElementById(selected).length){cy.getElementById(selected).select();applyHighlight(selected)}else{updateLod()}
  }
- async function refresh(){data=await invokeTauri<KnowledgeGraphSnapshot>("get_knowledge_graph");if(!node)selected=data.concepts[0]?.id??"";draw()}
+ async function refresh(){data=await invokeTauri<KnowledgeGraphSnapshot>("get_knowledge_graph");if(selected&&!data.concepts.some(c=>c.id===selected))selected="";draw()}
  async function dream(){busy=true;try{await invokeTauri("run_dreaming");await refresh();latest=new Date().toLocaleString();localStorage.setItem("dream-last-check",latest);showDreams=true}catch(e){status=String(e)}finally{busy=false}}
  async function review(id:string,accept:boolean){try{await invokeTauri("review_dream_suggestion",{suggestionId:id,accept});await refresh()}catch(e){status=String(e)}}
  async function ask(){
@@ -242,9 +255,9 @@
   target.messages.push({role:"user",text:q});question="";busy=true;status="";
   try{const text=await invokeTauri<string>("graph_chat",{choice,conceptId:id,question:q,history:prior});target.messages.push({role:"assistant",text})}catch(e){status=String(e)}finally{busy=false;await tick();if(log)log.scrollTop=log.scrollHeight}
  }
- onMount(()=>{let active=true;if(isTauriRuntime())invokeTauri<KnowledgeGraphSnapshot>("get_knowledge_graph").then(g=>{if(active){data=g;selected=g.concepts[0]?.id??"";draw()}}).catch(e=>status=String(e));const obs=new ResizeObserver(()=>{if(cy)cy.resize();else if(active&&panes.graph&&host.clientWidth&&data.concepts.length)draw()});obs.observe(host);return()=>{active=false;obs.disconnect();cy?.destroy()}});
+ onMount(()=>{let active=true;if(isTauriRuntime())invokeTauri<KnowledgeGraphSnapshot>("get_knowledge_graph").then(g=>{if(active){data=g;if(selected&&!g.concepts.some(c=>c.id===selected))selected="";draw()}}).catch(e=>status=String(e));const obs=new ResizeObserver(()=>{if(cy)cy.resize();else if(active&&panes.graph&&host.clientWidth&&data.concepts.length)draw()});obs.observe(host);return()=>{active=false;obs.disconnect();cy?.destroy()}});
 </script>
-<svelte:window onkeydown={e=>{if(e.key==="Escape"){source=null;target=null;full="";historyOpen=false;search="";showDreams=false;tick().then(fit)}}}/>
+<svelte:window onkeydown={e=>{if(e.key==="Escape"){source=null;target=null;full="";historyOpen=false;search="";showDreams=false;clearSelection();tick().then(fit)}}}/>
 {#snippet grip(key:Pane,title:string)}
  <button class="grip" aria-label={"Move "+paneNames[key]} title="Drag to a pane edge to dock" disabled={!!full}
  onpointerdown={e=>{if(e.button===0){source=key;target=null;e.currentTarget.setPointerCapture(e.pointerId)}}}
@@ -294,7 +307,7 @@
 {#if node}<details><summary>Sources and connections</summary>{#each node.links as l}<p>{l.source_refs.join(", ")}</p>{/each}{#each data.edges.filter(e=>e.from_concept_id===selected||e.to_concept_id===selected) as e}{@const other=e.from_concept_id===selected?e.to_concept_id:e.from_concept_id}<button onclick={()=>focus(other)}>{data.concepts.find(n=>n.id===other)?.label??other}</button>{/each}</details>{/if}</div></section>
 <section class="chat" style={full==="chat"?"":position(geometry.boxes.chat)} hidden={!panes.chat}><div class="panelhead">{@render grip("chat","Knowledge chat" )}<ModelPicker label="Chat" bind:choice/><button class="pane-close" aria-label="Close Knowledge chat" title="Close Knowledge chat" onclick={()=>setPane("chat",false)}>×</button></div>
 <div class="messages" bind:this={log} aria-live="polite">{#each active?.messages??[] as m}<p class:mine={m.role==="user"}>{m.text}</p>{:else}<small>{node?"Ask about "+node.label:"Select a concept to start chatting."}</small>{/each}{#if busy}<small>Working…</small>{/if}{#if status}<p role="status">{status}</p>{/if}</div>
-<form onsubmit={e=>{e.preventDefault();ask()}}><input placeholder="Message about this concept…" aria-label="Knowledge message" bind:value={question}/><button disabled={busy||!node||!question.trim()}>Send</button></form></section><aside class="dream-card card" style={full==="dream"?"":position(geometry.boxes.dream)} hidden={!panes.dream}><header class="dream-title"><span aria-hidden="true">✧</span>{@render grip("dream","Dreaming" )}<button class="pane-close" aria-label="Close Dreaming" title="Close Dreaming" onclick={()=>setPane("dream",false)}>×</button></header><p>Explore links between your {data.concepts.length} saved concepts.</p><small>{latest?"Last checked "+latest:"No checks yet"}</small><button disabled={busy||!node} onclick={dream}>✧ Check graph</button><button onclick={()=>showDreams=!showDreams}>{data.dream_suggestions.filter(d=>d.status==="pending").length} pending</button>{#if showDreams}<div class="dreams menu"><button onclick={()=>showDreams=false}>Close suggestions</button>{#each data.dream_suggestions.filter(d=>d.status==="pending") as d}<p>{d.title}</p><small>{d.rationale}</small><button onclick={()=>review(d.id,true)}>Accept</button><button onclick={()=>review(d.id,false)}>Dismiss</button>{:else}<p>No pending suggestions.</p>{/each}</div>{/if}</aside>
+<form onsubmit={e=>{e.preventDefault();ask()}}><input placeholder="Message about this concept…" aria-label="Knowledge message" bind:value={question}/><button disabled={busy||!node||!question.trim()}>Send</button></form></section><aside class="dream-card card" style={full==="dream"?"":position(geometry.boxes.dream)} hidden={!panes.dream}><header class="dream-title"><span aria-hidden="true">✧</span>{@render grip("dream","Dreaming" )}<button class="pane-close" aria-label="Close Dreaming" title="Close Dreaming" onclick={()=>setPane("dream",false)}>×</button></header><p>Explore links between your {data.concepts.length} saved concepts.</p><small>{latest?"Last checked "+latest:"No checks yet"}</small><button disabled={busy||!data.concepts.length} onclick={dream}>✧ Check graph</button><button onclick={()=>showDreams=!showDreams}>{data.dream_suggestions.filter(d=>d.status==="pending").length} pending</button>{#if showDreams}<div class="dreams menu"><button onclick={()=>showDreams=false}>Close suggestions</button>{#each data.dream_suggestions.filter(d=>d.status==="pending") as d}<p>{d.title}</p><small>{d.rationale}</small><button onclick={()=>review(d.id,true)}>Accept</button><button onclick={()=>review(d.id,false)}>Dismiss</button>{:else}<p>No pending suggestions.</p>{/each}</div>{/if}</aside>
 {#each geometry.bars as bar}
  <div class="dock-divider" style={position(bar.box)}><Divider vertical={bar.node.axis==="y"} extent={bar.span} label="Resize docked panes" adjust={fraction=>{
 

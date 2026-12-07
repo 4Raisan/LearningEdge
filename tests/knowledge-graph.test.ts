@@ -301,5 +301,13 @@ describe("Knowledge Graph - Snapshot Converter", () => {
     expect(oneHop.nodes).toHaveLength(11);
     const twoHop = filterObsidianGraph(full, { subjectId: gitClusterId, focusId: "sub-git-n0", localDepth: 2 });
     expect(twoHop.nodes).toHaveLength(24);
+
+    // Clearing selection (empty focusId) shows the full unfiltered graph even when localDepth is set
+    const cleared1 = filterObsidianGraph(full, { subjectId: "all", focusId: "", localDepth: 1 });
+    expect(cleared1.nodes).toHaveLength(120);
+    expect(cleared1.edges).toHaveLength(115);
+    const cleared2 = filterObsidianGraph(full, { subjectId: "all", focusId: "", localDepth: 2 });
+    expect(cleared2.nodes).toHaveLength(120);
+    expect(cleared2.edges).toHaveLength(115);
   });
 });

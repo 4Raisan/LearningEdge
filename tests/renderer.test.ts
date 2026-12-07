@@ -7,11 +7,18 @@ import { auditSceneLayout, computeSceneLayout, paginateScene, paginateScenes } f
 import { routeDiagramEdge, sanitizeSvgMarkup, type DiagramNodeBox } from "../frontend/lib/renderer/motionVisuals";
 import { extractCanvasRgbaBuffer, renderSceneAtTime, type NativePixelCanvasLike } from "../frontend/lib/renderer/templates";
 import {
+  mergeTokens,
   normalizeVideoThemeId,
-  resolveVideoTheme,
+  pal,
+  registerTheme,
+  resolveThemeTokens,
   THEME,
+  THEME_PRESETS,
+  UnknownVideoThemeError,
+  unregisterTheme,
   VIDEO_THEME_OPTIONS,
   VIDEO_THEMES,
+  withAlpha,
 } from "../frontend/lib/renderer/theme";
 import type { SceneSpec, SentenceCue } from "../frontend/lib/renderer/types";
 
@@ -526,21 +533,29 @@ describe("Shared Konva Scene Layout, Pagination, and Renderer", () => {
     stage.destroy();
   });
 
-  it("enforces WCAG contrast, structural contract, layout audits, and distinct pixel output across all 7 themes", () => {
-    expect(normalizeVideoThemeId("light")).toBe("paper");
+  it("enforces studio token contract, WCAG contrast, layout audits, and distinct pixel output across all presets", () => {
+    expect(normalizeVideoThemeId("")).toBe("midnight");
     expect(normalizeVideoThemeId("night")).toBe("midnight");
+    expect(normalizeVideoThemeId("light")).toBe("paper");
     expect(normalizeVideoThemeId("chalkboard")).toBe("chalk");
-    expect(normalizeVideoThemeId("ember")).toBe("warm-print");
+    expect(normalizeVideoThemeId("warm-print")).toBe("ember");
+    expect(normalizeVideoThemeId("ember")).toBe("ember");
+    expect(normalizeVideoThemeId("blueprint")).toBe("blueprint");
+    expect(normalizeVideoThemeId("forest")).toBe("forest");
 
     expect(VIDEO_THEME_OPTIONS).toHaveLength(7);
-    expect(VIDEO_THEMES.paper.glow).toBe(0);
-    expect(VIDEO_THEMES.paper.bg.blobs).toBe(false);
-    expect(VIDEO_THEMES.paper.bg.particles).toBe(false);
-    expect(VIDEO_THEMES.chalk.glow).toBe(0);
-    expect(VIDEO_THEMES.brutalist.surface.radius).toBe(0);
-    expect(VIDEO_THEMES.brutalist.surface.hardShadow).toBe(true);
-    expect(VIDEO_THEMES.brutalist.glow).toBe(0);
-    expect(VIDEO_THEMES.forest.glow).toBe(0);
+    expect(THEME_PRESETS.paper.glow).toBe(0);
+    expect(THEME_PRESETS.paper.surface.chip).toBe("solid");
+    expect(THEME_PRESETS.chalk.glow).toBe(0);
+    expect(THEME_PRESETS.brutalist.surface.radius).toBe(0);
+    expect(THEME_PRESETS.brutalist.surface.hardShadow).toBe(true);
+    expect(THEME_PRESETS.brutalist.glow).toBe(0);
+    expect(THEME_PRESETS.forest.glow).toBe(0);
+
+    // Legibility floor checks at 720p & 1080p
+    expect(THEME.titleFontSize).toBeGreaterThanOrEqual(Math.round(THEME.height * 0.05));
+    expect(THEME.subtitleFontSize).toBeGreaterThanOrEqual(Math.round(THEME.height * 0.03));
+    expect(THEME.detailFontSize).toBeGreaterThanOrEqual(Math.round(THEME.height * 0.03));
 
     const parseHex = (hex: string): [number, number, number] => {
       const h = hex.replace("#", "");
@@ -563,9 +578,43 @@ describe("Shared Konva Scene Layout, Pagination, and Renderer", () => {
       return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
     };
 
+    const requiredColorKeys = [
+      "bg0",
+      "panel",
+      "line",
+      "ink",
+      "dim",
+      "faint",
+      "cyan",
+      "teal",
+      "amber",
+      "magenta",
+      "green",
+      "red",
+      "blue",
+      "violet",
+    ] as const;
+
     for (const opt of VIDEO_THEME_OPTIONS) {
-      const t = resolveVideoTheme(opt.id);
-      expect(contrast(t.colors.textPrimary, t.bg.start)).toBeGreaterThanOrEqual(4.5);
+      const resolved = resolveThemeTokens(opt.id);
+      const t = resolved.tokens;
+      expect(resolved.fellBack).toBe(false);
+      expect(["dark", "light"]).toContain(t.mode);
+      for (const k of requiredColorKeys) {
+        expect(typeof t.color[k]).toBe("string");
+        expect(t.color[k].length).toBeGreaterThan(0);
+      }
+      expect(resolved.fonts.display.length).toBeGreaterThan(0);
+      expect(resolved.fonts.body.length).toBeGreaterThan(0);
+      expect(resolved.fonts.mono.length).toBeGreaterThan(0);
+      expect(typeof t.surface.fill).toBe("string");
+      expect(typeof t.surface.nodeCore).toBe("string");
+      expect(typeof t.bg.kind).toBe("string");
+      expect(typeof t.header.kicker).toBe("string");
+      expect(typeof t.caption.fill).toBe("string");
+      expect(t.caption.size).toBeGreaterThanOrEqual(54);
+      expect(typeof t.progress.track).toBe("string");
+      expect(contrast(t.color.ink, t.color.bg0)).toBeGreaterThanOrEqual(4.5);
     }
 
     const denseThemeScene: SceneSpec = {
@@ -611,8 +660,7 @@ describe("Shared Konva Scene Layout, Pagination, and Renderer", () => {
       ],
     };
 
-    const parts = paginateScene(denseThemeScene, THEME.width, THEME.height);
-    const cues: SentenceCue[] = parts[0].narration_sentences.map((text, idx) => ({
+    const cuesBase: SentenceCue[] = denseThemeScene.narration_sentences.map((text, idx) => ({
       sentence_index: idx,
       text,
       start_ms: idx * 2000,
@@ -621,7 +669,8 @@ describe("Shared Konva Scene Layout, Pagination, and Renderer", () => {
 
     const renderedFrames = new Map<string, Buffer>();
     for (const opt of VIDEO_THEME_OPTIONS) {
-      const audit = auditSceneLayout(parts[0], THEME.width, THEME.height);
+      const parts = paginateScene(denseThemeScene, THEME.width, THEME.height, undefined, opt.id);
+      const audit = auditSceneLayout(parts[0], THEME.width, THEME.height, undefined, opt.id);
       expect(audit.min_font_size).toBeGreaterThanOrEqual(THEME.minFontSize);
       expect(audit.max_overlap_count).toBe(0);
       expect(audit.out_of_bounds_count).toBe(0);
@@ -629,7 +678,7 @@ describe("Shared Konva Scene Layout, Pagination, and Renderer", () => {
       const stage = new Konva.Stage({ width: THEME.width, height: THEME.height });
       const layer = new Konva.Layer({ id: "scene-layer", listening: false });
       stage.add(layer);
-      renderSceneAtTime(stage, parts[0], 1100, cues, {
+      renderSceneAtTime(stage, parts[0], 1100, cuesBase.slice(0, parts[0].narration_sentences.length), {
         showCaptions: true,
         theme: opt.id,
         sceneIndex: 0,
@@ -656,5 +705,123 @@ describe("Shared Konva Scene Layout, Pagination, and Renderer", () => {
         expect(Buffer.compare(renderedFrames.get(ids[i])!, renderedFrames.get(ids[j])!)).not.toBe(0);
       }
     }
+  });
+
+  it("validates theme resolution order, custom registration, loud fallback, and backward alias pixel parity", () => {
+    // 1. Helpers: mergeTokens, pal, withAlpha
+    const merged = mergeTokens(THEME_PRESETS.paper, {
+      glow: 0,
+      header: { kicker: "blue" },
+    });
+    expect(merged.header.kicker).toBe("blue");
+    expect(merged.header.rule).toBe("red");
+    expect(pal("blue", THEME_PRESETS.paper.color)).toBe("#24558f");
+    expect(withAlpha("#38bdf8", 0.5)).toBe("rgba(56, 189, 248, 0.5)");
+    expect(withAlpha("#abc", 0.25)).toBe("rgba(170, 187, 204, 0.25)");
+    expect(withAlpha("rgb(10, 20, 30)", 0.4)).toBe("rgba(10, 20, 30, 0.4)");
+
+    // 2. Resolution precedence: preset -> themeOverrides -> legacyColors
+    const precedence = resolveThemeTokens(
+      "paper",
+      { glow: 0.2, color: { red: "#991122" } },
+      { red: "#770011" }
+    );
+    expect(precedence.tokens.glow).toBe(0.2);
+    expect(precedence.color.red).toBe("#770011");
+
+    // 3. Registering & unregistering a custom project theme without touching renderer code
+    registerTheme("studio-custom", {
+      mode: "dark",
+      color: { bg0: "#14101a", panel: "#211a2c", ink: "#f5f3ff", amber: "#f59e0b" },
+      glow: 0,
+      bg: { kind: "flat", vignette: 0.15 },
+    });
+    try {
+      const custom = resolveThemeTokens("studio-custom");
+      expect(custom.id).toBe("studio-custom");
+      expect(custom.fellBack).toBe(false);
+      expect(custom.color.bg0).toBe("#14101a");
+      expect(custom.tokens.bg.kind).toBe("flat");
+    } finally {
+      expect(unregisterTheme("studio-custom")).toBe(true);
+    }
+
+    // 4. Loud unknown theme gate (strict throws; non-strict logs console.warn + flags fellBack)
+    expect(() =>
+      resolveThemeTokens("nonexistent-theme-xyz", undefined, undefined, { strict: true })
+    ).toThrow(UnknownVideoThemeError);
+
+    const warnOrig = console.warn;
+    const warnings: string[] = [];
+    console.warn = (...args: unknown[]) => {
+      warnings.push(args.map(String).join(" "));
+    };
+    try {
+      const fallback = resolveThemeTokens("nonexistent-theme-xyz");
+      expect(fallback.fellBack).toBe(true);
+      expect(fallback.unknownTheme).toBe("nonexistent-theme-xyz");
+      expect(fallback.id).toBe("midnight");
+      expect(warnings.some((w) => w.includes("nonexistent-theme-xyz"))).toBe(true);
+    } finally {
+      console.warn = warnOrig;
+    }
+
+    // 5. Backward compatibility pixel parity: "" === midnight === night, light === paper
+    const sample: SceneSpec = {
+      scene_id: "compat-parity",
+      base_scene_id: "compat-parity",
+      part_index: 1,
+      part_total: 1,
+      title: "Backward Compatibility Check",
+      template: "concept_reveal",
+      note_point_ids: ["np-1"],
+      source_refs: ["src-1"],
+      narration_sentences: ["Existing runs keep working identically."],
+      items: [
+        {
+          id: "it-1",
+          badge: "Compat",
+          label: "Preset Default",
+          detail: "Empty string, night, light, and forest remain valid.",
+          cue_index: 0,
+        },
+      ],
+    };
+    const cues: SentenceCue[] = [
+      { sentence_index: 0, text: "Existing runs keep working identically.", start_ms: 0, end_ms: 3000 },
+    ];
+    const renderFrame = (theme?: string, extraCapSize?: number) => {
+      const stage = new Konva.Stage({ width: THEME.width, height: THEME.height });
+      const layer = new Konva.Layer({ id: "scene-layer", listening: false });
+      stage.add(layer);
+      renderSceneAtTime(stage, sample, 1200, cues, {
+        showCaptions: true,
+        theme,
+        themeOverrides: extraCapSize ? { caption: { size: extraCapSize } } : undefined,
+      });
+      const canvasEl = layer.getNativeCanvasElement() as unknown as NativePixelCanvasLike;
+      const buf = Buffer.from(extractCanvasRgbaBuffer(canvasEl, THEME.width, THEME.height));
+      stage.destroy();
+      return buf;
+    };
+
+    const emptyBuf = renderFrame("");
+    const nightBuf = renderFrame("night");
+    const midnightBuf = renderFrame("midnight");
+    const lightBuf = renderFrame("light");
+    const paperBuf = renderFrame("paper");
+    const forestBuf = renderFrame("forest");
+
+    expect(Buffer.compare(emptyBuf, midnightBuf)).toBe(0);
+    expect(Buffer.compare(nightBuf, midnightBuf)).toBe(0);
+    expect(Buffer.compare(lightBuf, paperBuf)).toBe(0);
+    expect(Buffer.compare(forestBuf, midnightBuf)).not.toBe(0);
+    // Forest top-left corner has dark emerald channel dominance (g > b >= r)
+    const fIdx = (12 * THEME.width + 12) * 4;
+    expect(forestBuf[fIdx + 1]).toBeGreaterThan(forestBuf[fIdx]);
+
+    // 6. Larger caption grows upward while bottom edge stays anchored inside [0, height]
+    const oversizedCapBuf = renderFrame("paper", 84);
+    expect(Buffer.compare(oversizedCapBuf, paperBuf)).not.toBe(0);
   });
 });

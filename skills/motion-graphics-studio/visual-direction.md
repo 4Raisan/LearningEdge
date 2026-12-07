@@ -1,86 +1,87 @@
 # Motion Graphics Studio visual direction
 
+Craft references live locally in [references/](references/) (Apache-2.0 / MIT, see [ATTRIBUTION.md](ATTRIBUTION.md)).
+
 ## 1. Structure & retention (why people keep watching)
 
-- **Hook in 3 seconds.** Open with motion + a spoken promise of the payoff ("By the end
-  you'll…"). No logos, no "welcome to my channel" throat-clearing.
-- **One idea per scene, 15–25s each.** A scene = one sentence of the argument. If a
-  scene needs two ideas, split it.
-- **Open loops.** Tease what's coming ("but that breaks one thing…") and pay it off
-  later. Every video ends with the payoff promised in the hook.
-- **Pattern interrupt every 20–40s:** change layout family (diagram → grid → ladder →
-  orbit), not just colors. Repeating one layout for 5 scenes kills retention.
-- **Progress bar always on** (engine draws it) — viewers stay when they see the end.
-- **Recap ladder near the end** (3–5 rungs), then a one-line takeaway. Connective
-  scenes (intro/map/outro) are expected; content scenes must map to brief topics.
+- **Hook in 3 seconds.** Open with motion + a spoken promise of the payoff ("By the end you'll…"). No logos, no "welcome to my channel" throat-clearing.
+- **One idea per scene, 15–25s each.** A scene = one sentence of the argument. If a scene needs two ideas, split it.
+- **Open loops.** Tease what's coming ("but that breaks one thing…") and pay it off later. Every video ends with the payoff promised in the hook.
+- **Pattern interrupt every 20–40s:** change layout family (diagram → grid → ladder → metaphor → chart), not just colors. Repeating one layout for 5 scenes kills retention.
+- **Progress bar always on** (`drawGlobalProgressBar` draws it from the theme's `progress` tokens).
+- **Recap ladder near the end** (3–5 rungs), then a one-line takeaway. Connective scenes are expected; required concepts must map cleanly to verified notes.
+- Pick scene patterns from [references/shot-recipes/](references/shot-recipes/) by communicative intent, then skin them with the theme token contract (§4).
 
 ## 2. Motion (the 12 principles, translated to this engine)
 
 | Principle | How to apply here |
 |---|---|
-| Slow in/out | Entrances `easeOut(seg(t,a,b))` 0.5–0.9s; moves `easeInOut`. Never linear. |
+| Slow in/out | Entrances `easeOutCubic` 0.35–0.9s; moves `easeInOutCubic`. Never linear. |
 | Anticipation | Small wind-up (dip/scale 0.95) 0.1–0.2s before a big reveal. |
-| Squash & stretch / overshoot | Pops use `easeBack` (scale 0→1 with overshoot). |
-| Follow-through | After a pop, settle: secondary elements arrive 0.1–0.2s later. |
-| Staging | One focal point per moment; dim everything else (`C.dim`, alpha ≤ 0.6). |
-| Secondary action | Particles/blobs always drift (engine BG); nodes pulse `0.6+0.4*sin(t*2+i)`. |
-| Arcs | Orbit/curved paths (`cos/sin`), not straight slides, for organic feel. |
-| Timing | Reveal stagger 0.12–0.25s between siblings; scene fade-in 0.45s (engine). |
-| Exaggeration | Glow (`additive` + shadowBlur), scale pops — emphasis, not decoration. |
-| Appeal | Rounded corners (rr 12–16*S), glow rings, consistent geometry. |
+| Squash & stretch / overshoot | Pops use `easeOutBack` (scale 0→1 with overshoot). |
+| Follow-through | Secondary elements arrive 0.1–0.2s after the primary element settles. |
+| Staging | One focal point per moment; dim inactive items cleanly without sacrificing legibility. |
+| Secondary action | Theme-gated ambient drift (`aurora` blobs/particles when enabled); subtle breathing pulse on active cues. |
+| Arcs | Orbit/curved paths and orthogonal routed diagram edges rather than abrupt teleporting. |
+| Timing | Reveal stagger 0.10–0.25s between siblings; scene entrance 0.45s (`applySceneTransition`). |
+| Exaggeration | Scale pops and highlight boxes; **glow is theme-gated** (`palette.glow`, 0 = off). Glow is emphasis, never ambient wallpaper. |
+| Appeal | Theme-controlled `surface.radius` (sharp `0` on `brutalist`, architectural `0.3` on `blueprint`, round `1.3` on `chalk`). |
 
-**Never static > 2s.** During narration holds, keep pulse/orbit/drift alive.
-**Exit** = engine's 0.45s crossfade; don't hand-animate exits unless intentional.
+## 3. Legibility & Clarity Budget (non-negotiable)
 
-## 3. Clarity (non-negotiable — these were real bugs)
+- **Legibility floor:** Text meant to be read needs **>= 5% of frame height** (`>= 36px` at 720p, `>= 54px` at 1080p) for headlines and captions; auxiliary detail/subtitle text needs **>= 3% of frame height** (`>= 22px` at 720p, `>= 32px` at 1080p). See [references/typography/legibility-budget.md](references/typography/legibility-budget.md).
+- **Phone-window test:** Downscale every rendered preview still to **480px wide** and inspect it visually. If any line meant to be read blurs together, clips, or fails contrast, adjust typography/layout before shipping.
+- **Bottom-anchored captions:** Caption boxes anchor by their **bottom edge** (`height - bottomMargin - boxH`) so larger caption sizes or wraps grow upward instead of leaving the frame.
+- **Explicit theme tokens:** Never hardcode hex literals in scenes or SVG sketches when a theme token applies (`palette.textPrimary`, `palette.accentPrimary`, `palette.accentSecondary`, `palette.surface`, `palette.border`). Pass the theme's `displayFont` for titles/headings and `bodyFont` for prose/labels so layout measurement and canvas rendering always use the exact same typeface.
+- **Caption = concise spoken cue:** Keep captions short and readable; `auditSceneLayout` holds rendering loudly if any text drops below `THEME.minFontSize`, overlaps another box, or leaves safe margins.
 
-- **Explicit color on every text call.** Missing color = Chrome default black on dark
-  bg = invisible. Always pass a `C.*` color.
-- Sizes at 1080: scene title 44*S, kicker 21*S, body 24*S, chips 17–19*S, captions
-  21*S. Weights 700–800. Measure with `ctx.measureText` before placing; wrap chips.
-- No overlapping labels: compute widths first; stagger vertically if cramped.
-- Clamp lerps (`seg` already clamps) — overshooting `t` past 1 caused a real shield bug.
-- Check helper signatures when copying (a glowRing arg typo shipped once).
-- Caption = one keyword-dense line (≤ ~90 chars), NOT the transcript. It fades
-  in 0.25–0.65s, out before scene end (engine handles it).
-- Dark bg `#05070f`, one accent per concept family (cyan/teal/amber/magenta/violet),
-  `C.ink` for primary text, `C.dim` for secondary. Glow = `additive()` + shadowBlur.
-- **Palette budget: pick 3 accents + neutrals per project** (override via
-  `PROJECT.theme`); more reads as random. One of the three is the "pop" color for
-  keywords, arrows and CTAs.
-- Align to the grid: `col(i,n)` / `row(i,n)` place content in the safe area
-  (x 7–93%, y 24–84%). Captions own the bottom band — keep content above 0.86H.
+## 4. Theme Token Contract (`frontend/lib/renderer/theme.ts`)
 
-## 8. Visual kit (engine helpers — use them, don't hand-roll)
+Every visual decision flows from a single plain-data token contract resolved in order:
+`preset (or custom registered theme) -> partial overrides (mergeTokens) -> legacy color overrides`.
 
-Craft sources: `_studio/references/` (MIT, mined not installed). Demo: the
-template's `showcase` scene exercises every helper.
+| Group | Tokens | Controls |
+|---|---|---|
+| `mode` | `"dark" \| "light"` | Contrast polarity and fill alpha behavior (`chip: "solid"` for light themes). |
+| `color` | `bg0`, `panel`, `line`, `ink`, `dim`, `faint`, `cyan`, `teal`, `amber`, `magenta`, `green`, `red`, `blue`, `violet` | Core palette; exposed directly and via `pal(tokenKeyOrCssColor)`. |
+| `font` | `display`, `body`, `mono`, `displayWeight`, `bodyWeight`, `kickerWeight` | Resolved via Windows-installed `FONT_STACKS` (`grotesk`, `humanist`, `serif`, `display`, `mono`, `poster`, `slab`) or raw CSS stacks. |
+| `surface` | `fill`, `fillAlt`, `radius`, `stroke`, `activeStroke`, `nodeCore`, `chip`, `chipInk`, `hardShadow` | Card background, radius multiplier (`14px * radius`), border width, badge polarity (`solid` vs `tinted`), optional offset shadow. |
+| `glow` | number (`0` = off) | Global glow multiplier on active halos, orbs, and arcs. |
+| `bg` | `kind` (`"aurora" \| "paper" \| "blueprint" \| "chalk" \| "flat"`) + treatment options | Paper grain/rules, blueprint major+minor engineering grid, chalkboard dust, or dark aurora gradient/blobs/particles. |
+| `header` | `kicker`, `rule`, `glow` | Palette keys or CSS colors for scene kicker pill, header divider, and title glow. |
+| `caption` | `fill`, `stroke`, `ink`, `weight`, `radius`, `size` | Caption box styling (`size` in 1080p px, enforced at `>= 5%` frame height). |
+| `progress` | `track`, `from`, `to` | Top timeline progress track and gradient fill. |
+| `transition` | `"fade" \| "cut" \| "rise" \| "push" \| "scale" \| "wipe"` | Default 0.45s scene entrance transition. |
 
-- **Draw-on lines** `drawPath(pts, p, col, alpha, width, {arrow, dash, march, glow})`
-  and `flowPath(pts, t, …)` (marching dashes = direction). `pathPoint(pts, p)` for
-  traveling packets. Reveal order: containers → nodes → edges → labels; dim
-  inactive branches to ~0.35. Lines guide the eye to the next focal point.
-- **Kinetic text** `kineticText(str, x, y, size, col, t, {start, stagger, dur, glow})`
-  = word-by-word mask rise; `wipeText(str, …, p)` = clip-edge sweep. Timings:
-  word stagger 0.04–0.07s, char 0.02–0.04s, dur 0.4–0.6s, easeOutExpo, whole
-  reveal ≤ ~0.8s. One headline per scene; body copy stays plain `text`.
-- **Icons** `icon(name, x, y, size, col, alpha, p)` — 17 outline icons, one stroke
-  weight, all draw on with p. Never mix styles or hand-draw a one-off glyph.
-  Names: check x plus arrow cloud lock bolt chart person phone mail search star
-  clock shield gear database.
-- **Charts** `bars(data, cx, baseY, w, h, t, start, col)` grow from the baseline
-  (0.08s stagger); `donut(cx, cy, r, p, col)` sweeps; `countUp(value, …, p)` tweens
-  the number. Animate the result, not every datapoint; label only what matters.
-- **Callouts** `callout(label, x, y, tx, ty, col, p)` = short chip + draw-on arrow
-  + target ring; `highlightRing(x, y, rx, ry, col, p)` = sketchy ellipse for round
-  targets; `highlightBox(x, y, w, h, col, p)` = draw-on rounded rect for groups
-  (an ellipse clips the corners of a rectangular grid). Labels ≤ 3 words. Keep
-  rings/arrowheads clear of value labels and captions.
-- **Characters** `figure(x, y, h, col, pose, t, alpha)` — one stick character,
-  fixed proportions, poses idle/walk/point/cheer/sad; returns {head, hand, feet}
-  anchors so props attach to it. Pose-sheet it alone before using it in a film
-  (references/javascript-animation/character.md). Same stroke weight as icons.
-- **Logo** `logoReveal(x, y, r, col, ink, t, start, glyph)` — ring + glyph stroke
-  draw-on 0.9s, 0.2s micro-settle 1.04→1, idle breathing after. Symbol leads,
-  wordmark follows (kineticText), hold settled ≥0.4s. Uniform scale only.
-- If an animation doesn't make the message clearer, cut it.
+Shipped presets in `THEME_PRESETS`: `midnight` (`night` alias), `paper` (`light` alias — light warm editorial default in GUI), `blueprint`, `chalk` (`chalkboard` alias), `ember` (`warm-print` alias), `forest`, and `brutalist`. Unknown non-empty theme names fail loudly in strict/CLI renders (`UnknownVideoThemeError`) and warn loudly in permissive preview calls.
+
+## 5. Anti-Slop Rules ([references/theming/taste-and-restraint.md](references/theming/taste-and-restraint.md))
+
+1. **No default navy + cyan + Segoe UI wallpaper.** Pick a deliberate theme per project (`paper`, `blueprint`, `chalk`, `ember`, `forest`, `brutalist`, or a custom registered theme); reserve `midnight` for fitting technical dark aesthetics.
+2. **Glow is emphasis, not ambience.** `glow: 0` is clean and intentional; never smear glow across every box and caption.
+3. **Display ≠ body typography.** When a theme binds a serif, display, or poster face (`paper`, `blueprint`, `ember`, `forest`, `brutalist`), headings must measure and render with it.
+4. **No banned Tailwind indigo hexes** (`#6366f1`, `#4f46e5`, `#8b5cf6`, `#a855f7`) and no decorative "trust gradient" fills.
+5. **No colored left-border card tell on editorial/light themes** (`glow === 0`). Keep cards structurally clean.
+6. **Palette & accent discipline:** `<= 2` visible accent roles per screen, `4.5:1` contrast minimum for body copy (`>= 3:1` for large headings/UI), no invented metrics ("10× faster", "99.9%"), and no emoji icons — use `drawVectorIcon` monoline vectors (`references/` + `visualKit.ts`).
+
+## 6. Transition Catalogue (`transitions` & [references/transitions/selection-and-budgets.md](references/transitions/selection-and-budgets.md))
+
+| Kind | Reads as | Use when |
+|---|---|---|
+| `fade` | quiet continuity | Same topic, steady pacing. |
+| `cut` | crisp topic shift | Unrelated scenes or brutalist clarity. |
+| `rise` | new concept entering | Introducing a definition or claim. |
+| `push` | lateral step | Process steps, timelines, sequences. |
+| `scale` | closer inspection | Zooming into metrics, charts, or anatomy. |
+| `wipe` | chapter divider | Major section shift (cap at 2 per film). |
+
+- Use **2–3 transition kinds per film**, not all 6.
+- Budget **<= 3 whole-frame impacts** (`scale` / dramatic slams) per film.
+- Guarantee **>= 1.0s settled hold** before cutting away from key information.
+
+## 7. Visual Kit (`frontend/lib/renderer/visualKit.ts` & `motionVisuals.ts`)
+
+- **Draw-on lines:** `drawPolylinePath` + `drawFlowPath` + `samplePolylinePoint`. Reveal containers → nodes → routed orthogonal edges → labels.
+- **Kinetic text:** `drawKineticMaskText` / `drawWipeText` with word staggers 45–60ms (`easeOutExpo`).
+- **Icons:** 35 monoline icons in `drawVectorIcon` (`check`, `x`, `plus`, `arrow`, `cloud`, `lock`, `bolt`, `chart`, `person`, `phone`, `mail`, `search`, `star`, `clock`, `shield`, `gear`, `database`, `brain`, `cpu`, `globe`, `router`, `server`, `git`, `packet`, `code`, etc.). Never mix icon styles or hand-roll emoji.
+- **Charts & callouts:** `drawBarChart`, `drawDonutGauge`, `drawCountUp`, `drawCallout`, `drawHighlightRing`, `drawHighlightBox`, `drawStickFigure`, `drawLogoReveal`.

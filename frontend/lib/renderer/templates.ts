@@ -1,7 +1,13 @@
 import Konva from "konva";
-import { computeSceneLayout } from "./layout";
+import { computeSceneLayout, wrapTextLines } from "./layout";
 import { renderSceneVisual } from "./motionVisuals";
-import { THEME } from "./theme";
+import {
+  THEME,
+  type SceneTransitionKind,
+  type ThemeColorTokens,
+  type VideoThemeOverrides,
+  type VideoThemeTokens,
+} from "./theme";
 import type { ComputedSceneLayout, PositionedItem, SceneSpec, SceneTemplate, SentenceCue } from "./types";
 import {
   createOffscreenCanvas,
@@ -13,6 +19,7 @@ import {
   drawMotionBackdrop,
   drawVectorIcon,
   easeOutCubic,
+  easeOutExpo,
   progressWindow,
   resolveIconName,
   resolvePalette,
@@ -25,6 +32,11 @@ export interface RenderOptions {
   width?: number;
   height?: number;
   theme?: string;
+  themeOverrides?: VideoThemeOverrides;
+  legacyThemeColors?: Partial<ThemeColorTokens>;
+  strictTheme?: boolean;
+  customThemes?: Record<string, VideoThemeTokens | VideoThemeOverrides>;
+  transition?: SceneTransitionKind;
   sceneIndex?: number;
   sceneTotal?: number;
   sceneDurationMs?: number;
@@ -33,15 +45,60 @@ export interface RenderOptions {
 const layoutCache = new WeakMap<SceneSpec, { key: string; layout: ComputedSceneLayout }>();
 const cardSpriteCache = new Map<string, HTMLCanvasElement>();
 
-function getCachedLayout(scene: SceneSpec, width: number, height: number): ComputedSceneLayout {
-  const key = `${scene.scene_id}:${width}x${height}:${scene.items.length}:${scene.title}:${scene.subtitle ?? ""}`;
+function getCachedLayout(
+  scene: SceneSpec,
+  width: number,
+  height: number,
+  themeKey: string
+): ComputedSceneLayout {
+  const key = `${scene.scene_id}:${themeKey}:${width}x${height}:${scene.items.length}:${scene.title}:${scene.subtitle ?? ""}`;
   const hit = layoutCache.get(scene);
   if (hit && hit.key === key) {
     return hit.layout;
   }
-  const computed = computeSceneLayout(scene, width, height);
+  const computed = computeSceneLayout(scene, width, height, undefined, themeKey);
   layoutCache.set(scene, { key, layout: computed });
   return computed;
+}
+
+function applySceneTransition(
+  ctx: CanvasRenderingContext2D,
+  kind: SceneTransitionKind,
+  into: number,
+  width: number,
+  height: number
+): void {
+  const s = Math.min(width, height) / 1080;
+  switch (kind) {
+    case "cut":
+      return;
+    case "rise":
+      ctx.globalAlpha = into;
+      ctx.translate(0, (1 - easeOutCubic(into)) * 42 * s);
+      return;
+    case "push":
+      ctx.globalAlpha = into;
+      ctx.translate((1 - easeOutCubic(into)) * width * 0.06, 0);
+      return;
+    case "scale": {
+      const k = 0.94 + 0.06 * easeOutCubic(into);
+      ctx.globalAlpha = into;
+      ctx.translate(width / 2, height / 2);
+      ctx.scale(k, k);
+      ctx.translate(-width / 2, -height / 2);
+      return;
+    }
+    case "wipe":
+      ctx.beginPath();
+      ctx.rect(0, 0, width * easeOutExpo(into), height);
+      ctx.clip();
+      return;
+    case "fade":
+    default:
+      ctx.globalAlpha = 0.35 + 0.65 * easeOutCubic(into);
+      ctx.translate(0, (1 - easeOutCubic(into)) * 14 * s);
+      return;
+  }
 }
 
 function rawCanvas2d(konvaCtx: Konva.Context): CanvasRenderingContext2D {
@@ -112,7 +169,8 @@ function renderCardInteriorToCanvas(
   isCompactVisualCard = false
 ): void {
   const padX = isColumnCard || isCompactVisualCard ? 18 : 22;
-  const padY = isCompactVisualCard ? 13 : 16;
+  const padY = isCompactVisualCard ? 12 : 14;
+  const solidChip = palette.chipStyle === "solid";
 
   // Card surface
   const cardRadius = palette.radius;
@@ -136,22 +194,23 @@ function renderCardInteriorToCanvas(
       const lineH = Math.ceil(pos.badgeFontSize * 1.3);
       const badgeH = pos.badgeLines.length * Math.ceil(pos.badgeFontSize * 1.32) + 8;
       const badgeW = Math.max(96, pos.width - padX * 2 - 42);
+      const filled = isActive || solidChip;
       roundedRectPath(ctx, padX, curY, badgeW, badgeH, Math.min(7, cardRadius));
-      ctx.fillStyle = isActive ? accentColor : palette.surfaceActive;
+      ctx.fillStyle = filled ? accentColor : palette.surfaceActive;
       ctx.fill();
       ctx.strokeStyle = accentColor;
       ctx.lineWidth = 1;
       ctx.stroke();
 
       ctx.font = `${palette.kickerWeight} ${pos.badgeFontSize}px ${palette.bodyFont}`;
-      ctx.fillStyle = isActive ? palette.badgeText : accentColor;
+      ctx.fillStyle = isActive ? palette.badgeText : solidChip ? palette.chipInk : accentColor;
       ctx.textBaseline = "top";
       pos.badgeLines.forEach((line, i) => {
         ctx.fillText(line, padX + 10, curY + 4 + i * lineH, badgeW - 20);
       });
       curY += badgeH + (isCompactVisualCard ? 8 : 10);
     } else if (isColumnCard) {
-      curY += 26;
+      curY += 24;
     }
 
     const labelLH = Math.ceil(pos.labelFontSize * 1.32);
@@ -175,30 +234,38 @@ function renderCardInteriorToCanvas(
     return;
   }
 
-  // Left vertical accent rail for concept_reveal / recap_ladder
-  const barGrad = ctx.createLinearGradient(0, 10, 0, pos.height - 10);
-  barGrad.addColorStop(0, accentColor);
-  barGrad.addColorStop(1, palette.accentSecondary);
-  roundedRectPath(ctx, 0, 10, 6, Math.max(16, pos.height - 20), Math.min(3, cardRadius));
-  ctx.fillStyle = barGrad;
-  ctx.fill();
+  // Only draw a left accent rail when glow > 0 (midnight/ember); editorial themes stay clean per anti-slop restraint
+  if (palette.glow > 0) {
+    const barGrad = ctx.createLinearGradient(0, 10, 0, pos.height - 10);
+    barGrad.addColorStop(0, accentColor);
+    barGrad.addColorStop(1, palette.accentSecondary);
+    roundedRectPath(ctx, 0, 10, 6, Math.max(16, pos.height - 20), Math.min(3, cardRadius));
+    ctx.fillStyle = barGrad;
+    ctx.fill();
+  } else if (isActive) {
+    const barInset = Math.min(14, Math.max(4, cardRadius));
+    roundedRectPath(ctx, barInset, 0, Math.max(24, pos.width - barInset * 2), 4, Math.min(2, cardRadius));
+    ctx.fillStyle = accentColor;
+    ctx.fill();
+  }
 
   let badgeOffset = 0;
   if (pos.badgeLines.length > 0) {
     const labelStr = template === "recap_ladder" ? `#${index + 1} · ${pos.badgeLines[0]}` : pos.badgeLines[0];
-    const badgeW = Math.min(220, labelStr.length * 10.5 + 26);
-    roundedRectPath(ctx, padX, padY, badgeW, 28, Math.min(7, cardRadius));
-    ctx.fillStyle = isActive ? accentColor : palette.surfaceActive;
+    const badgeW = Math.min(240, labelStr.length * 11.2 + 28);
+    const filled = isActive || solidChip;
+    roundedRectPath(ctx, padX, padY, badgeW, 30, Math.min(7, cardRadius));
+    ctx.fillStyle = filled ? accentColor : palette.surfaceActive;
     ctx.fill();
     ctx.strokeStyle = accentColor;
     ctx.lineWidth = 1;
     ctx.stroke();
 
     ctx.font = `${palette.kickerWeight} ${pos.badgeFontSize}px ${palette.bodyFont}`;
-    ctx.fillStyle = isActive ? palette.badgeText : accentColor;
+    ctx.fillStyle = isActive ? palette.badgeText : solidChip ? palette.chipInk : accentColor;
     ctx.textBaseline = "middle";
     ctx.textAlign = "center";
-    ctx.fillText(labelStr, padX + badgeW / 2, padY + 14, badgeW - 10);
+    ctx.fillText(labelStr, padX + badgeW / 2, padY + 15, badgeW - 12);
     ctx.textAlign = "left";
     badgeOffset = badgeW + 14;
   }
@@ -260,7 +327,7 @@ function drawCardFast(
     ctx.restore();
   }
 
-  const cacheKey = `${sceneId}:${pos.item.id}:${pos.width}x${pos.height}:${palette.name}:${template}:${isColumnCard ? "c" : isCompactVisualCard ? "v" : "r"}:${vis.isActive ? 1 : 0}:${accentColor}:${pos.item.stat ?? ""}:${pos.item.badge ?? ""}:${pos.item.label}:${pos.item.detail}`;
+  const cacheKey = `${sceneId}:${pos.item.id}:${pos.width}x${pos.height}:${palette.name}:${palette.surface}:${palette.border}:${palette.chipStyle}:${palette.strokeWidth}:${palette.displayFont}:${template}:${isColumnCard ? "c" : isCompactVisualCard ? "v" : "r"}:${vis.isActive ? 1 : 0}:${accentColor}:${pos.item.stat ?? ""}:${pos.item.badge ?? ""}:${pos.item.label}:${pos.item.detail}`;
   let sprite = cardSpriteCache.get(cacheKey);
   if (!sprite) {
     const off = createOffscreenCanvas(ctx, Math.ceil(pos.width), Math.ceil(pos.height));
@@ -366,7 +433,12 @@ export function renderSceneAtTime(
   const sceneTotal = options?.sceneTotal ?? 1;
   const lastCueEnd = cues.length > 0 ? cues[cues.length - 1].end_ms : 4000;
   const sceneDurationMs = options?.sceneDurationMs ?? Math.max(4000, lastCueEnd);
-  const palette = resolvePalette(options?.theme);
+  const palette = resolvePalette(
+    options?.theme,
+    options?.themeOverrides,
+    options?.legacyThemeColors,
+    { strict: options?.strictTheme, customThemes: options?.customThemes }
+  );
 
   if (stage.width() !== width) stage.width(width);
   if (stage.height() !== height) stage.height(height);
@@ -377,8 +449,10 @@ export function renderSceneAtTime(
     stage.add(layer);
   }
 
-  const layout = getCachedLayout(scene, width, height);
+  const layout = getCachedLayout(scene, width, height, palette.name);
   const introP = progressWindow(timeMs, 0, 520);
+  const transitionKind = options?.transition ?? palette.transition;
+  const transitionP = progressWindow(timeMs, 0, 450);
 
   let shape = layer.findOne<Konva.Shape>("#motion-scene");
   if (!shape) {
@@ -392,10 +466,13 @@ export function renderSceneAtTime(
         drawMotionBackdrop(ctx, width, height, timeMs, palette);
         drawGlobalProgressBar(ctx, width, sceneIndex, sceneTotal, timeMs, sceneDurationMs, palette);
 
+        ctx.save();
+        applySceneTransition(ctx, transitionKind, transitionP, width, height);
+
         // Header divider line
         ctx.save();
         const divGrad = ctx.createLinearGradient(THEME.safeMargin, 0, width - THEME.safeMargin, 0);
-        divGrad.addColorStop(0, palette.accentPrimary);
+        divGrad.addColorStop(0, palette.headerRule);
         divGrad.addColorStop(0.5, palette.accentSecondary);
         divGrad.addColorStop(1, "rgba(0,0,0,0)");
         ctx.strokeStyle = divGrad;
@@ -418,8 +495,8 @@ export function renderSceneAtTime(
         ctx.strokeStyle = palette.border;
         ctx.lineWidth = palette.strokeWidth;
         ctx.stroke();
-        ctx.font = `${palette.kickerWeight} ${THEME.badgeFontSize - 1}px ${palette.bodyFont}`;
-        ctx.fillStyle = palette.accentPrimary;
+        ctx.font = `${palette.kickerWeight} ${THEME.badgeFontSize - 2}px ${palette.bodyFont}`;
+        ctx.fillStyle = palette.headerKicker;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(kickerText, kx + 108, 51, 200);
@@ -428,6 +505,11 @@ export function renderSceneAtTime(
         // 3. Kinetic headline & clean subtitle
         const titleLH = Math.ceil(THEME.titleFontSize * 1.25);
         layout.titleLines.forEach((line, idx) => {
+          ctx.save();
+          if (palette.glow > 0 && palette.headerGlow > 0) {
+            ctx.shadowColor = palette.accentPrimary;
+            ctx.shadowBlur = 10 * palette.glow * palette.headerGlow;
+          }
           drawKineticMaskText(
             ctx,
             line,
@@ -438,6 +520,7 @@ export function renderSceneAtTime(
             timeMs / 1000,
             { start: idx * 0.08, stagger: 0.045, dur: 0.4 }
           );
+          ctx.restore();
         });
 
         const cleanSub =
@@ -553,11 +636,13 @@ export function renderSceneAtTime(
               midX,
               (topY + botY) / 2,
               palette.accentWarm,
-              palette.bgStart,
+              palette.surfaceActive,
               easeOutCubic(introP),
-              13,
+              18,
               palette.bodyFont,
-              Math.min(10, palette.radius)
+              Math.min(10, palette.radius),
+              palette.chipStyle === "solid",
+              palette.chipInk
             );
           }
           layout.positionedItems.forEach((pos, idx) => {
@@ -700,23 +785,54 @@ export function renderSceneAtTime(
           }
         }
 
-        // 5. Caption bar when live preview captions are enabled
+        ctx.restore();
+
+        // 5. Bottom-anchored legible caption box (>= 5% frame height; grows upward on larger sizes)
         if (showCaptions) {
           const caption = activeCueText(timeMs, cues);
           if (caption) {
-            const capY = height - THEME.captionZoneHeight + 8;
+            const scale = Math.min(width, height) / 1080;
+            const captionFontSize = Math.max(
+              Math.round(height * 0.05),
+              Math.round(palette.captionSize * scale)
+            );
+            const capWeight = (String(palette.captionWeight) === "700" ? "700" : "600") as "600" | "700";
+            const maxTextW = Math.max(200, width - THEME.safeMargin * 2 - 48);
+            const lines = wrapTextLines(
+              caption,
+              maxTextW,
+              captionFontSize,
+              capWeight,
+              ctx as unknown as { font: string; measureText(t: string): { width: number } },
+              palette.bodyFont
+            );
+            const lineH = Math.ceil(captionFontSize * 1.24);
+            const padY = 10;
+            const boxH = Math.max(1, lines.length) * lineH + padY * 2;
+            const bottomMargin = Math.max(10, Math.round(height * 0.014));
+            const capY = Math.max(8, height - bottomMargin - boxH);
+
             ctx.save();
-            roundedRectPath(ctx, THEME.safeMargin, capY, width - THEME.safeMargin * 2, 62, Math.min(10, palette.radius));
+            roundedRectPath(
+              ctx,
+              THEME.safeMargin,
+              capY,
+              width - THEME.safeMargin * 2,
+              boxH,
+              Math.min(palette.captionRadius, boxH / 2)
+            );
             ctx.fillStyle = palette.captionBg;
             ctx.fill();
             ctx.strokeStyle = palette.captionBorder;
-            ctx.lineWidth = 1.2;
+            ctx.lineWidth = 1.4;
             ctx.stroke();
-            ctx.font = `${palette.bodyWeight} 18px ${palette.bodyFont}`;
+            ctx.font = `${palette.captionWeight} ${captionFontSize}px ${palette.bodyFont}`;
             ctx.fillStyle = palette.captionInk;
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
-            ctx.fillText(caption, width / 2, capY + 32, width - THEME.safeMargin * 2 - 32);
+            lines.forEach((ln, idx) => {
+              ctx.fillText(ln, width / 2, capY + padY + lineH * (idx + 0.5), maxTextW);
+            });
             ctx.restore();
           }
         }

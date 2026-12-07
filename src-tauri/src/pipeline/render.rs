@@ -49,6 +49,7 @@ pub fn paginate_scenes_with_konva(
     scenes: &[SceneSpec],
     width: u32,
     height: u32,
+    theme: &str,
     work_dir: &Path,
 ) -> Result<(Vec<SceneSpec>, HashMap<String, LayoutMetrics>)> {
     std::fs::create_dir_all(work_dir)?;
@@ -57,7 +58,8 @@ pub fn paginate_scenes_with_konva(
     let payload = serde_json::json!({
         "scenes": scenes,
         "width": width,
-        "height": height
+        "height": height,
+        "theme": theme
     });
     std::fs::write(&in_path, serde_json::to_string_pretty(&payload)?)?;
 
@@ -173,10 +175,11 @@ pub async fn render_scene_plan_to_video(
     let work_dir = output_dir.to_path_buf();
     let width = preset.width;
     let height = preset.height;
+    let theme_c = preset.video_theme.clone();
     let fps = preset.fps.max(1);
 
     let (paginated_scenes, audits) = tokio::task::spawn_blocking(move || {
-        paginate_scenes_with_konva(&tools_clone, &scenes_clone, width, height, &work_dir)
+        paginate_scenes_with_konva(&tools_clone, &scenes_clone, width, height, &theme_c, &work_dir)
     })
     .await??;
 
@@ -298,7 +301,7 @@ pub async fn render_scene_plan_to_video(
             "theme": preset.video_theme,
             "scene_index": scene_idx,
             "scene_total": scene_total,
-            "renderer_version": "konva-motion-engine-v6"
+            "renderer_version": "konva-motion-engine-v7"
         });
         let clip_hash = sha256_hex(serde_json::to_string(&clip_input)?.as_bytes());
         let clip_cache_key = format!("clip:{clip_hash}");

@@ -1,5 +1,5 @@
 import Konva from "konva";
-import { THEME } from "./theme";
+import { resolveThemeTokens, THEME } from "./theme";
 import type {
   BoundingBox,
   ComputedSceneLayout,
@@ -42,11 +42,12 @@ function getMeasureContext(custom?: TextMeasureContext): TextMeasureContext {
 export function measureTextWidth(
   text: string,
   fontSize: number,
-  fontWeight: "normal" | "bold" | "600" | "700" = "normal",
-  ctx?: TextMeasureContext
+  fontWeight: "normal" | "bold" | "600" | "700" | "800" = "normal",
+  ctx?: TextMeasureContext,
+  fontFamily: string = THEME.fontFamily
 ): number {
   const mctx = getMeasureContext(ctx);
-  mctx.font = `${fontWeight} ${fontSize}px ${THEME.fontFamily}`;
+  mctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
   return mctx.measureText(text).width;
 }
 
@@ -57,8 +58,9 @@ export function wrapTextLines(
   text: string,
   maxWidth: number,
   fontSize: number,
-  fontWeight: "normal" | "bold" | "600" | "700" = "normal",
-  ctx?: TextMeasureContext
+  fontWeight: "normal" | "bold" | "600" | "700" | "800" = "normal",
+  ctx?: TextMeasureContext,
+  fontFamily: string = THEME.fontFamily
 ): string[] {
   const cleaned = text.trim();
   if (!cleaned) return [];
@@ -71,7 +73,7 @@ export function wrapTextLines(
     let chunk = "";
     for (const ch of token) {
       const candidate = chunk + ch;
-      if (chunk && measureTextWidth(candidate, fontSize, fontWeight, ctx) > safeWidth) {
+      if (chunk && measureTextWidth(candidate, fontSize, fontWeight, ctx, fontFamily) > safeWidth) {
         lines.push(chunk);
         chunk = ch;
       } else {
@@ -85,7 +87,7 @@ export function wrapTextLines(
 
   for (const word of words) {
     if (!current) {
-      if (measureTextWidth(word, fontSize, fontWeight, ctx) <= safeWidth) {
+      if (measureTextWidth(word, fontSize, fontWeight, ctx, fontFamily) <= safeWidth) {
         current = word;
       } else {
         pushWrappedToken(word);
@@ -94,12 +96,12 @@ export function wrapTextLines(
     }
 
     const candidate = `${current} ${word}`;
-    if (measureTextWidth(candidate, fontSize, fontWeight, ctx) <= safeWidth) {
+    if (measureTextWidth(candidate, fontSize, fontWeight, ctx, fontFamily) <= safeWidth) {
       current = candidate;
     } else {
       lines.push(current);
       current = "";
-      if (measureTextWidth(word, fontSize, fontWeight, ctx) <= safeWidth) {
+      if (measureTextWidth(word, fontSize, fontWeight, ctx, fontFamily) <= safeWidth) {
         current = word;
       } else {
         pushWrappedToken(word);
@@ -137,10 +139,24 @@ function resolveVisualMode(
   return "split";
 }
 
+interface ResolvedMeasureFonts {
+  display: string;
+  body: string;
+}
+
+function getLayoutFonts(theme?: string): ResolvedMeasureFonts {
+  if (!theme) {
+    return { display: THEME.fontFamily, body: THEME.fontFamily };
+  }
+  const resolved = resolveThemeTokens(theme);
+  return { display: resolved.fonts.display, body: resolved.fonts.body };
+}
+
 function measureConceptCard(
   item: SceneItem,
   cardWidth: number,
-  ctx?: TextMeasureContext
+  ctx?: TextMeasureContext,
+  fonts?: ResolvedMeasureFonts
 ): {
   height: number;
   badgeLines: string[];
@@ -148,14 +164,16 @@ function measureConceptCard(
   detailLines: string[];
 } {
   const padX = 22;
-  const padY = 16;
+  const padY = 14;
   const badgeFontSize = THEME.badgeFontSize;
   const labelFontSize = THEME.labelFontSize;
   const detailFontSize = THEME.detailFontSize;
+  const displayFont = fonts?.display ?? THEME.fontFamily;
+  const bodyFont = fonts?.body ?? THEME.fontFamily;
 
   const badgeText = effectiveBadgeText(item);
   const badgeReserve = badgeText
-    ? Math.min(220, Math.ceil(measureTextWidth(badgeText, badgeFontSize, "700", ctx)) + 30)
+    ? Math.min(240, Math.ceil(measureTextWidth(badgeText, badgeFontSize, "700", ctx, bodyFont)) + 30)
     : 0;
   const labelWidth = Math.max(
     180,
@@ -164,8 +182,8 @@ function measureConceptCard(
   const detailWidth = cardWidth - padX * 2;
 
   const badgeLines = badgeText ? [badgeText] : [];
-  const labelLines = wrapTextLines(item.label, labelWidth, labelFontSize, "700", ctx);
-  const detailLines = wrapTextLines(item.detail, detailWidth, detailFontSize, "normal", ctx);
+  const labelLines = wrapTextLines(item.label, labelWidth, labelFontSize, "700", ctx, displayFont);
+  const detailLines = wrapTextLines(item.detail, detailWidth, detailFontSize, "normal", ctx, bodyFont);
 
   const labelH = Math.max(1, labelLines.length) * lineHeight(labelFontSize);
   const detailH = detailLines.length * lineHeight(detailFontSize);
@@ -177,7 +195,8 @@ function measureConceptCard(
 function measureCompactPointCard(
   item: SceneItem,
   cardWidth: number,
-  ctx?: TextMeasureContext
+  ctx?: TextMeasureContext,
+  fonts?: ResolvedMeasureFonts
 ): {
   height: number;
   badgeLines: string[];
@@ -188,20 +207,22 @@ function measureCompactPointCard(
   detailFontSize: number;
 } {
   const padX = 18;
-  const padY = 13;
+  const padY = 12;
   const badgeFontSize = THEME.badgeFontSize;
-  const labelFontSize = 20;
+  const labelFontSize = 24;
   const detailFontSize = THEME.detailFontSize;
+  const displayFont = fonts?.display ?? THEME.fontFamily;
+  const bodyFont = fonts?.body ?? THEME.fontFamily;
 
   const badgeText = effectiveBadgeText(item);
   const badgeLines = badgeText
-    ? wrapTextLines(badgeText, Math.max(96, cardWidth - padX * 2 - 46), badgeFontSize, "700", ctx)
+    ? wrapTextLines(badgeText, Math.max(96, cardWidth - padX * 2 - 46), badgeFontSize, "700", ctx, bodyFont)
     : [];
   const labelWidth = Math.max(140, cardWidth - padX * 2 - 44);
   const detailWidth = Math.max(140, cardWidth - padX * 2);
 
-  const labelLines = wrapTextLines(item.label, labelWidth, labelFontSize, "700", ctx);
-  const detailLines = wrapTextLines(item.detail, detailWidth, detailFontSize, "normal", ctx);
+  const labelLines = wrapTextLines(item.label, labelWidth, labelFontSize, "700", ctx, displayFont);
+  const detailLines = wrapTextLines(item.detail, detailWidth, detailFontSize, "normal", ctx, bodyFont);
 
   const badgeH = badgeLines.length > 0 ? badgeLines.length * lineHeight(badgeFontSize) + 8 : 0;
   const labelH = Math.max(1, labelLines.length) * lineHeight(labelFontSize);
@@ -225,7 +246,8 @@ function measureColumnCard(
   badgeFontSize: number,
   labelFontSize: number,
   detailFontSize: number,
-  ctx?: TextMeasureContext
+  ctx?: TextMeasureContext,
+  fonts?: ResolvedMeasureFonts
 ): {
   height: number;
   badgeLines: string[];
@@ -233,15 +255,17 @@ function measureColumnCard(
   detailLines: string[];
 } {
   const padX = 18;
-  const padY = 16;
+  const padY = 14;
   const innerW = Math.max(120, cardWidth - padX * 2);
+  const displayFont = fonts?.display ?? THEME.fontFamily;
+  const bodyFont = fonts?.body ?? THEME.fontFamily;
 
   const badgeText = effectiveBadgeText(item);
   const badgeLines = badgeText
-    ? wrapTextLines(badgeText, Math.max(96, innerW - 56), badgeFontSize, "700", ctx)
+    ? wrapTextLines(badgeText, Math.max(96, innerW - 56), badgeFontSize, "700", ctx, bodyFont)
     : [];
-  const labelLines = wrapTextLines(item.label, innerW, labelFontSize, "700", ctx);
-  const detailLines = wrapTextLines(item.detail, innerW, detailFontSize, "normal", ctx);
+  const labelLines = wrapTextLines(item.label, innerW, labelFontSize, "700", ctx, displayFont);
+  const detailLines = wrapTextLines(item.detail, innerW, detailFontSize, "normal", ctx, bodyFont);
 
   const badgeH = badgeLines.length > 0 ? badgeLines.length * lineHeight(badgeFontSize) + 12 : 0;
   const labelH = Math.max(1, labelLines.length) * lineHeight(labelFontSize);
@@ -254,7 +278,8 @@ function measureColumnCard(
 function computeHeader(
   scene: SceneSpec,
   width: number,
-  ctx?: TextMeasureContext
+  ctx?: TextMeasureContext,
+  fonts?: ResolvedMeasureFonts
 ): {
   titleLines: string[];
   subtitleLines: string[];
@@ -262,12 +287,14 @@ function computeHeader(
   metaText: string;
 } {
   const innerW = width - THEME.safeMargin * 2;
+  const displayFont = fonts?.display ?? THEME.fontFamily;
+  const bodyFont = fonts?.body ?? THEME.fontFamily;
   const partSuffix =
     scene.part_total > 1 ? ` (Part ${scene.part_index}/${scene.part_total})` : "";
   const fullTitle = `${scene.title}${partSuffix}`;
-  const titleLines = wrapTextLines(fullTitle, innerW - 220, THEME.titleFontSize, "700", ctx);
+  const titleLines = wrapTextLines(fullTitle, innerW - 220, THEME.titleFontSize, "700", ctx, displayFont);
   const subtitleLines = scene.subtitle
-    ? wrapTextLines(scene.subtitle, innerW, THEME.subtitleFontSize, "normal", ctx)
+    ? wrapTextLines(scene.subtitle, innerW, THEME.subtitleFontSize, "normal", ctx, bodyFont)
     : [];
 
   const titleH = Math.max(1, titleLines.length) * lineHeight(THEME.titleFontSize);
@@ -285,10 +312,12 @@ export function computeSceneLayout(
   scene: SceneSpec,
   width: number = THEME.width,
   height: number = THEME.height,
-  ctx?: TextMeasureContext
+  ctx?: TextMeasureContext,
+  theme?: string
 ): ComputedSceneLayout {
+  const fonts = getLayoutFonts(theme);
   const innerW = width - THEME.safeMargin * 2;
-  const { titleLines, subtitleLines, headerBottom } = computeHeader(scene, width, ctx);
+  const { titleLines, subtitleLines, headerBottom } = computeHeader(scene, width, ctx, fonts);
   const contentTop = headerBottom + 10;
   const contentBottom = height - THEME.captionZoneHeight - 12;
 
@@ -316,7 +345,7 @@ export function computeSceneLayout(
       const cols = innerW >= 820 && scene.items.length >= 2 ? 2 : 1;
       const colGap = 18;
       const itemW = Math.floor((innerW - colGap * (cols - 1)) / cols);
-      const measured = scene.items.map((item) => measureCompactPointCard(item, itemW, ctx));
+      const measured = scene.items.map((item) => measureCompactPointCard(item, itemW, ctx, fonts));
       const rowHeights: number[] = [];
       for (let i = 0; i < measured.length; i += cols) {
         rowHeights.push(Math.max(88, ...measured.slice(i, i + cols).map((m) => m.height)));
@@ -389,7 +418,7 @@ export function computeSceneLayout(
 
       const itemsX = THEME.safeMargin + visualW + colGap;
       const itemGap = 12;
-      const measuredRight = scene.items.map((item) => measureCompactPointCard(item, itemsW, ctx));
+      const measuredRight = scene.items.map((item) => measureCompactPointCard(item, itemsW, ctx, fonts));
       const totalItemsH =
         measuredRight.reduce((acc, m) => acc + m.height, 0) +
         Math.max(0, measuredRight.length - 1) * itemGap;
@@ -440,7 +469,7 @@ export function computeSceneLayout(
       const itemGap = 12;
       let curY = contentTop + visualH + gapY;
       for (const item of scene.items) {
-        const m = measureCompactPointCard(item, innerW, ctx);
+        const m = measureCompactPointCard(item, innerW, ctx, fonts);
         positionedItems.push({
           item,
           x: THEME.safeMargin,
@@ -471,7 +500,7 @@ export function computeSceneLayout(
     const gap = 14;
     let curY = contentTop;
     for (const item of scene.items) {
-      const m = measureConceptCard(item, innerW, ctx);
+      const m = measureConceptCard(item, innerW, ctx, fonts);
       positionedItems.push({
         item,
         x: THEME.safeMargin,
@@ -512,7 +541,8 @@ export function computeSceneLayout(
           THEME.badgeFontSize,
           THEME.labelFontSize,
           THEME.detailFontSize,
-          ctx
+          ctx,
+          fonts
         )
       );
       const rowH = Math.max(132, ...measured.map((m) => m.height));
@@ -564,7 +594,8 @@ export function computeSceneLayout(
         THEME.badgeFontSize,
         THEME.labelFontSize,
         THEME.detailFontSize,
-        ctx
+        ctx,
+        fonts
       )
     );
     const maxCardH = Math.max(140, ...measured.map((m) => m.height));
@@ -604,7 +635,7 @@ export function computeSceneLayout(
     const cardW = Math.max(220, innerW - spineGutter);
     const cardX = THEME.safeMargin + spineGutter;
     const gap = 16;
-    const measured = scene.items.map((item) => measureConceptCard(item, cardW, ctx));
+    const measured = scene.items.map((item) => measureConceptCard(item, cardW, ctx, fonts));
     const availableH = Math.max(160, contentBottom - contentTop);
     const totalH =
       measured.reduce((acc, m) => acc + m.height, 0) + Math.max(0, measured.length - 1) * gap;
@@ -651,7 +682,8 @@ export function computeSceneLayout(
         THEME.badgeFontSize,
         THEME.labelFontSize,
         THEME.detailFontSize,
-        ctx
+        ctx,
+        fonts
       )
     );
     const maxCardH = Math.max(140, ...measured.map((m) => m.height));
@@ -714,12 +746,26 @@ export function auditSceneLayout(
   scene: SceneSpec,
   width: number = THEME.width,
   height: number = THEME.height,
-  ctx?: TextMeasureContext
+  ctx?: TextMeasureContext,
+  theme?: string
 ): LayoutMetrics {
-  const layout = computeSceneLayout(scene, width, height, ctx);
+  const layout = computeSceneLayout(scene, width, height, ctx, theme);
   const boxes = layout.boundingBoxes;
   let maxOverlapCount = 0;
   let outOfBoundsCount = 0;
+
+  // Verify the bottom-anchored caption band stays inside the frame and clear of cards
+  const captionBox: BoundingBox = {
+    id: "caption-zone",
+    kind: "caption",
+    x: THEME.safeMargin,
+    y: height - THEME.captionZoneHeight,
+    width: Math.max(120, width - THEME.safeMargin * 2),
+    height: THEME.captionZoneHeight - 8,
+  };
+  if (captionBox.y < 0 || captionBox.y + captionBox.height > height) {
+    outOfBoundsCount += 1;
+  }
 
   for (let i = 0; i < boxes.length; i++) {
     const b = boxes[i];
@@ -732,6 +778,9 @@ export function auditSceneLayout(
       b.y + b.height > maxBottom
     ) {
       outOfBoundsCount += 1;
+    }
+    if (b.kind === "card" && boxesOverlap(b, captionBox)) {
+      maxOverlapCount += 1;
     }
     for (let j = i + 1; j < boxes.length; j++) {
       if (boxesOverlap(b, boxes[j])) {
@@ -840,8 +889,10 @@ export function paginateScene(
   scene: SceneSpec,
   width: number = THEME.width,
   height: number = THEME.height,
-  ctx?: TextMeasureContext
+  ctx?: TextMeasureContext,
+  theme?: string
 ): SceneSpec[] {
+  const fonts = getLayoutFonts(theme);
   if (scene.items.length <= 1) {
     return [
       {
@@ -857,7 +908,8 @@ export function paginateScene(
   const { headerBottom } = computeHeader(
     { ...scene, part_index: 1, part_total: 2 },
     width,
-    ctx
+    ctx,
+    fonts
   );
   const contentTop = headerBottom + 10;
   const contentBottom = height - THEME.captionZoneHeight - 12;
@@ -893,7 +945,7 @@ export function paginateScene(
           let total = 0;
           for (let i = 0; i < candidate.length; i += 2) {
             const pair = candidate.slice(i, i + 2);
-            const h = Math.max(88, ...pair.map((p) => measureCompactPointCard(p, itemsW, ctx).height));
+            const h = Math.max(88, ...pair.map((p) => measureCompactPointCard(p, itemsW, ctx, fonts).height));
             total += (i === 0 ? 0 : gap) + h;
           }
           return total;
@@ -910,7 +962,7 @@ export function paginateScene(
       let currentGroup: SceneItem[] = [];
       let currentH = 0;
       for (const item of scene.items) {
-        const m = measureCompactPointCard(item, itemsW, ctx);
+        const m = measureCompactPointCard(item, itemsW, ctx, fonts);
         const nextH = currentGroup.length === 0 ? m.height : currentH + gap + m.height;
         if (currentGroup.length > 0 && nextH > itemBudgetH) {
           groups.push(currentGroup);
@@ -929,7 +981,7 @@ export function paginateScene(
     let currentH = 0;
 
     for (const item of scene.items) {
-      const m = measureConceptCard(item, innerW, ctx);
+      const m = measureConceptCard(item, innerW, ctx, fonts);
       const nextH =
         currentGroup.length === 0 ? m.height : currentH + gap + m.height;
       if (currentGroup.length > 0 && nextH > availableH) {
@@ -963,7 +1015,8 @@ export function paginateScene(
                 THEME.badgeFontSize,
                 THEME.labelFontSize,
                 THEME.detailFontSize,
-                ctx
+                ctx,
+                fonts
               ).height
           )
         );
@@ -994,7 +1047,7 @@ export function paginateScene(
     let currentH = 0;
 
     for (const item of scene.items) {
-      const m = measureConceptCard(item, cardW, ctx);
+      const m = measureConceptCard(item, cardW, ctx, fonts);
       const nextH =
         currentGroup.length === 0 ? m.height : currentH + gap + m.height;
       if (currentGroup.length > 0 && nextH > availableH) {
@@ -1039,7 +1092,8 @@ export function paginateScene(
               THEME.badgeFontSize,
               THEME.labelFontSize,
               THEME.detailFontSize,
-              ctx
+              ctx,
+              fonts
             ).height
         )
       );
@@ -1062,7 +1116,8 @@ export function paginateScenes(
   scenes: SceneSpec[],
   width: number = THEME.width,
   height: number = THEME.height,
-  ctx?: TextMeasureContext
+  ctx?: TextMeasureContext,
+  theme?: string
 ): SceneSpec[] {
-  return scenes.flatMap((s) => paginateScene(s, width, height, ctx));
+  return scenes.flatMap((s) => paginateScene(s, width, height, ctx, theme));
 }

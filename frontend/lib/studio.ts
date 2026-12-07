@@ -4,7 +4,9 @@ export type Choice = {
   model: string;
   thinking: string;
 };
-export type Preferences = Record<"notes" | "video" | "knowledge", Choice>;
+export type Preferences = Record<"notes" | "video" | "knowledge", Choice> & {
+  videoTheme?: string;
+};
 export type Available = Omit<Choice, "thinking"> & { levels: string[]; label?: string };
 export type Depth = "brief" | "standard" | "deep";
 export const THINKING_ORDER = ["off", "low", "medium", "high", "xhigh", "max"] as const;
@@ -111,7 +113,11 @@ export function reconcileChoiceLevels(c: Choice, catalog: Available[]): Choice {
 }
 
 export function preferences(): Preferences {
-  const defaults = { notes: { ...local }, video: { ...local }, knowledge: { ...local } };
+  const defaults: Preferences = {
+    notes: { ...local },
+    video: { ...local },
+    knowledge: { ...local },
+  };
   try {
     const saved = JSON.parse(localStorage.getItem("studio-models") ?? "{}");
     for (const role of ["notes", "video", "knowledge"] as const) {
@@ -122,6 +128,13 @@ export function preferences(): Preferences {
       ) {
         defaults[role] = normalizeChoice(saved[role]);
       }
+    }
+    const presetTheme =
+      typeof saved.videoTheme === "string" && saved.videoTheme.trim()
+        ? saved.videoTheme.trim()
+        : localStorage.getItem("video-theme")?.trim();
+    if (presetTheme) {
+      defaults.videoTheme = presetTheme;
     }
   } catch {
     /* Use the offline defaults when storage is unavailable. */

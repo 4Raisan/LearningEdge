@@ -155,11 +155,23 @@ function renderKineticTitle(
   const cx = box.x + box.width / 2;
   const chips = (visual.chips ?? []).slice(0, 4);
   const compact = box.height < 400;
-  const cy = box.y + box.height * (compact ? 0.25 : 0.31);
+  const cy = box.y + box.height * (compact ? 0.22 : 0.29);
   const iconName = resolveIconName(visual.icon, visual.headline, 0);
-  const ringR = Math.min(compact ? 36 : 44, Math.min(box.width, box.height) * 0.125);
+  const ringR = Math.min(compact ? 30 : 42, Math.min(box.width, box.height) * 0.115);
+  const solidChip = palette.chipStyle === "solid";
 
-  drawLogoReveal(ctx, cx, cy, ringR, palette.accentPrimary, palette.accentWarm, timeSec, 0.08, iconName);
+  drawLogoReveal(
+    ctx,
+    cx,
+    cy,
+    ringR,
+    palette.accentPrimary,
+    palette.accentWarm,
+    timeSec,
+    0.08,
+    iconName,
+    palette.glow,
+  );
 
   // Orbiting subtle nodes (only when glow > 0; editorial crisp frame when glow === 0)
   const orbitP = easeOutCubic(seg(timeSec, 0.4, 1.1));
@@ -191,7 +203,7 @@ function renderKineticTitle(
     }
   }
 
-  let textY = cy + ringR * 1.45 + (compact ? 10 : 14);
+  let textY = cy + ringR * 1.45 + (compact ? 8 : 12);
   if (visual.eyebrow) {
     const ep = easeOutCubic(seg(timeSec, 0.2, 0.6));
     drawWipeText(
@@ -199,15 +211,15 @@ function renderKineticTitle(
       visual.eyebrow.toUpperCase(),
       cx,
       textY,
-      `${palette.kickerWeight} 14px ${palette.bodyFont}`,
-      palette.accentWarm,
+      `${palette.kickerWeight} 20px ${palette.bodyFont}`,
+      palette.headerKicker,
       ep,
       "center",
     );
-    textY += compact ? 20 : 24;
+    textY += compact ? 24 : 28;
   }
 
-  const headlineSize = Math.min(compact ? 30 : 34, Math.max(22, Math.floor(box.width / 18)));
+  const headlineSize = Math.max(36, Math.min(compact ? 38 : 42, Math.floor(box.width / 15)));
   drawKineticMaskText(
     ctx,
     visual.headline,
@@ -218,7 +230,7 @@ function renderKineticTitle(
     timeSec,
     { start: 0.3, stagger: 0.06, dur: 0.45, align: "center" },
   );
-  textY += headlineSize + (compact ? 10 : 14);
+  textY += headlineSize + (compact ? 8 : 12);
 
   if (visual.accent_word) {
     const ap = easeOutBack(seg(timeSec, 0.7, 1.15));
@@ -226,20 +238,22 @@ function renderKineticTitle(
       ctx,
       visual.accent_word,
       cx,
-      textY + 14,
+      textY + 16,
       palette.accentPrimary,
       palette.surfaceActive,
       clamp01(ap),
-      15,
+      21,
       palette.bodyFont,
       Math.min(10, palette.radius),
+      solidChip,
+      palette.chipInk,
     );
-    textY += compact ? 38 : 44;
+    textY += compact ? 40 : 46;
   }
 
   if (chips.length > 0 && textY + 18 < box.y + box.height - 8) {
     const totalGap = 10 * (chips.length - 1);
-    const chipMaxW = Math.min(165, (box.width - 48 - totalGap) / chips.length);
+    const chipMaxW = Math.min(185, (box.width - 48 - totalGap) / chips.length);
     const startX = cx - ((chipMaxW + 10) * chips.length - 10) / 2 + chipMaxW / 2;
     chips.forEach((chip, i) => {
       const cp = easeOutCubic(seg(timeSec, 0.75 + i * 0.1, 1.15 + i * 0.1));
@@ -247,13 +261,15 @@ function renderKineticTitle(
         ctx,
         chip,
         startX + i * (chipMaxW + 10),
-        textY + 13,
+        textY + 14,
         i % 2 === 0 ? palette.accentSecondary : palette.accentWarm,
         palette.surfaceActive,
         cp,
-        14,
+        17,
         palette.bodyFont,
         Math.min(10, palette.radius),
+        solidChip,
+        palette.chipInk,
       );
     });
   }
@@ -489,16 +505,16 @@ function renderDiagram(
     const iconName = resolveIconName(n.icon, `${n.label} ${n.sublabel ?? ""}`, idx);
     drawVectorIcon(ctx, iconName, geom.x, ry + 26, 26, col, rev);
 
-    ctx.font = `${palette.displayWeight} 17px ${palette.displayFont}`;
+    ctx.font = `${palette.displayWeight} 21px ${palette.displayFont}`;
     ctx.fillStyle = palette.textPrimary;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
-    ctx.fillText(n.label, geom.x, ry + 48, geom.w - 16);
+    ctx.fillText(n.label, geom.x, ry + 45, geom.w - 16);
 
     if (n.sublabel) {
-      ctx.font = `${palette.bodyWeight} 14px ${palette.bodyFont}`;
+      ctx.font = `${palette.bodyWeight} 17px ${palette.bodyFont}`;
       ctx.fillStyle = palette.textMuted;
-      ctx.fillText(n.sublabel, geom.x, ry + 72, geom.w - 16);
+      ctx.fillText(n.sublabel, geom.x, ry + 71, geom.w - 16);
     }
     ctx.restore();
 
@@ -508,8 +524,9 @@ function renderDiagram(
   });
 
   // Draw edge labels after nodes so chips remain crisp and never clipped behind boxes
+  const solidChip = palette.chipStyle === "solid";
   for (const lbl of pendingEdgeLabels) {
-    drawChipLabel(ctx, lbl.label, lbl.x, lbl.y, lbl.color, palette.bgStart, lbl.alpha, 12, palette.bodyFont, Math.min(10, palette.radius));
+    drawChipLabel(ctx, lbl.label, lbl.x, lbl.y, lbl.color, palette.bgStart, lbl.alpha, 16, palette.bodyFont, Math.min(10, palette.radius), solidChip, palette.chipInk);
   }
 
   if (visual.callout) {
@@ -522,9 +539,11 @@ function renderDiagram(
       palette.accentWarm,
       palette.surfaceActive,
       cp,
-      14,
+      19,
       palette.bodyFont,
       Math.min(10, palette.radius),
+      solidChip,
+      palette.chipInk,
     );
   }
 }
@@ -536,6 +555,7 @@ function renderChart(
   timeSec: number,
   palette: MotionPalette,
 ): void {
+  const solidChip = palette.chipStyle === "solid";
   const titleY = box.y + 22;
   if (visual.title) {
     drawWipeText(
@@ -543,7 +563,7 @@ function renderChart(
       visual.title,
       box.x + box.width / 2,
       titleY,
-      `${palette.displayWeight} 20px ${palette.displayFont}`,
+      `${palette.displayWeight} 26px ${palette.displayFont}`,
       palette.textPrimary,
       seg(timeSec, 0.05, 0.42),
       "center",
@@ -552,8 +572,8 @@ function renderChart(
 
   const bars = visual.bars ?? [];
   const chartType = (visual.chart_type || "").toLowerCase();
-  const contentTop = visual.title ? box.y + 58 : box.y + 28;
-  const contentH = Math.max(120, box.height - (visual.title ? 82 : 52));
+  const contentTop = visual.title ? box.y + 62 : box.y + 28;
+  const contentH = Math.max(120, box.height - (visual.title ? 86 : 52));
 
   if ((chartType === "bar" || bars.length > 0) && bars.length > 0) {
     drawBarChart(
@@ -563,7 +583,7 @@ function renderChart(
         x: box.x + 12,
         y: contentTop,
         width: box.width - 24,
-        height: contentH - (visual.callout ? 32 : 0),
+        height: contentH - (visual.callout ? 36 : 0),
       },
       timeSec,
       0.25,
@@ -577,15 +597,15 @@ function renderChart(
     const r = Math.min(82, Math.min(box.width, contentH) * 0.28);
     const p = seg(timeSec, 0.2, 1.35);
 
-    drawDonutGauge(ctx, cx, cy, r, pct / 100, p, palette.accentPrimary, palette.border, 14);
-    drawCountUp(ctx, pct, cx, cy, `${palette.displayWeight} 34px ${palette.displayFont}`, palette.textPrimary, p, {
+    drawDonutGauge(ctx, cx, cy, r, pct / 100, p, palette.accentPrimary, palette.border, 14, palette.glow);
+    drawCountUp(ctx, pct, cx, cy, `${palette.displayWeight} 42px ${palette.displayFont}`, palette.textPrimary, p, {
       suffix: "%",
     });
 
     if (visual.metric_label) {
       ctx.save();
       ctx.globalAlpha = easeOutCubic(seg(timeSec, 0.5, 1.0));
-      ctx.font = `${palette.bodyWeight} 18px ${palette.bodyFont}`;
+      ctx.font = `${palette.bodyWeight} 22px ${palette.bodyFont}`;
       ctx.fillStyle = palette.textSecondary;
       ctx.textAlign = "center";
       ctx.textBaseline = "top";
@@ -598,18 +618,18 @@ function renderChart(
     const r = Math.min(78, Math.min(box.width, contentH) * 0.26);
     const p = seg(timeSec, 0.2, 1.2);
     const pulse = 1 + 0.03 * Math.sin(timeSec * 2.5);
-    drawGlowRing(ctx, cx, cy, r * pulse, palette.accentPrimary, 0.75, 2.5);
-    drawGlowRing(ctx, cx, cy, r * 1.24, palette.accentSecondary, 0.35, 1.5);
+    drawGlowRing(ctx, cx, cy, r * pulse, palette.accentPrimary, 0.75, 2.5, palette.glow);
+    drawGlowRing(ctx, cx, cy, r * 1.24, palette.accentSecondary, 0.35, 1.5, palette.glow);
 
     const val = visual.metric_value ?? 100;
-    drawCountUp(ctx, val, cx, cy, `${palette.displayWeight} 36px ${palette.displayFont}`, palette.accentWarm, p, {
+    drawCountUp(ctx, val, cx, cy, `${palette.displayWeight} 46px ${palette.displayFont}`, palette.accentWarm, p, {
       prefix: visual.metric_prefix ?? "",
       suffix: visual.metric_suffix ?? "",
     });
     if (visual.metric_label) {
       ctx.save();
       ctx.globalAlpha = easeOutCubic(seg(timeSec, 0.45, 0.95));
-      ctx.font = `${palette.bodyWeight} 18px ${palette.bodyFont}`;
+      ctx.font = `${palette.bodyWeight} 22px ${palette.bodyFont}`;
       ctx.fillStyle = palette.textSecondary;
       ctx.textAlign = "center";
       ctx.textBaseline = "top";
@@ -623,13 +643,15 @@ function renderChart(
       ctx,
       visual.callout,
       box.x + box.width / 2,
-      box.y + box.height - 22,
+      box.y + box.height - 24,
       palette.accentWarm,
       palette.surfaceActive,
       easeOutCubic(seg(timeSec, 0.9, 1.4)),
-      14,
+      19,
       palette.bodyFont,
       Math.min(10, palette.radius),
+      solidChip,
+      palette.chipInk,
     );
   }
 }
@@ -641,6 +663,7 @@ function renderMetaphor(
   timeSec: number,
   palette: MotionPalette,
 ): void {
+  const solidChip = palette.chipStyle === "solid";
   const cy = box.y + box.height * 0.46;
   const hasFigure = Boolean(visual.character_pose);
   const leftX = box.x + box.width * (hasFigure ? 0.28 : 0.24);
@@ -668,19 +691,21 @@ function renderMetaphor(
       palette.accentWarm,
       palette.bgStart,
       linkP,
-      14,
+      18,
       palette.bodyFont,
       Math.min(10, palette.radius),
+      solidChip,
+      palette.chipInk,
     );
   }
 
   // Left medallion
   const leftIcon = resolveIconName(visual.left_icon, visual.left_label, 0);
-  drawGlowRing(ctx, leftX, cy, r, palette.accentPrimary, clamp01(lp), 2.5);
+  drawGlowRing(ctx, leftX, cy, r, palette.accentPrimary, clamp01(lp), 2.5, palette.glow);
   drawVectorIcon(ctx, leftIcon, leftX, cy, r * 0.98, palette.accentPrimary, clamp01(lp));
   ctx.save();
   ctx.globalAlpha = clamp01(lp);
-  ctx.font = `${palette.displayWeight} 18px ${palette.displayFont}`;
+  ctx.font = `${palette.displayWeight} 21px ${palette.displayFont}`;
   ctx.fillStyle = palette.textPrimary;
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
@@ -706,11 +731,11 @@ function renderMetaphor(
 
   // Right medallion
   const rightIcon = resolveIconName(visual.right_icon, visual.right_label, 1);
-  drawGlowRing(ctx, rightX, cy, r, palette.accentSecondary, clamp01(rp), 2.5);
+  drawGlowRing(ctx, rightX, cy, r, palette.accentSecondary, clamp01(rp), 2.5, palette.glow);
   drawVectorIcon(ctx, rightIcon, rightX, cy, r * 0.98, palette.accentSecondary, clamp01(rp));
   ctx.save();
   ctx.globalAlpha = clamp01(rp);
-  ctx.font = `${palette.displayWeight} 18px ${palette.displayFont}`;
+  ctx.font = `${palette.displayWeight} 21px ${palette.displayFont}`;
   ctx.fillStyle = palette.textPrimary;
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
@@ -726,9 +751,11 @@ function renderMetaphor(
       palette.accentWarm,
       palette.surfaceActive,
       easeOutCubic(seg(timeSec, 0.5, 1.0)),
-      14,
+      20,
       palette.bodyFont,
       Math.min(10, palette.radius),
+      solidChip,
+      palette.chipInk,
     );
   }
 }
@@ -740,6 +767,7 @@ function renderSvgSketch(
   timeSec: number,
   palette: MotionPalette,
 ): void {
+  const solidChip = palette.chipStyle === "solid";
   const loaded = loadCachedSvgImage(visual.svg);
   const pad = 24;
   const maxW = Math.max(120, box.width - pad * 2);
@@ -775,6 +803,7 @@ function renderSvgSketch(
       timeSec,
       0.1,
       "sparkles",
+      palette.glow,
     );
   }
 
@@ -787,9 +816,11 @@ function renderSvgSketch(
       palette.accentPrimary,
       palette.surfaceActive,
       easeOutCubic(seg(timeSec, 0.55, 1.05)),
-      15,
+      20,
       palette.bodyFont,
       Math.min(10, palette.radius),
+      solidChip,
+      palette.chipInk,
     );
   }
 }

@@ -1,16 +1,23 @@
-// Motion graphics visual kit ported from Qoder Motion Studio for Konva & headless Canvas rendering.
+// Motion graphics visual kit for Konva & headless Canvas rendering.
 import {
-  resolveVideoTheme,
-  VIDEO_THEMES,
+  resolveThemeTokens,
+  THEME_PRESETS,
+  withAlpha,
+  type ResolvedVideoTheme,
+  type SceneTransitionKind,
+  type ThemeColorTokens,
   type VideoBackdropKind,
-  type VideoTheme,
   type VideoThemeId,
+  type VideoThemeOverrides,
+  type VideoThemeTokens,
 } from "./theme";
 
 export interface MotionPalette {
   name: string;
+  tokens: VideoThemeTokens;
   mode: "light" | "dark";
   bgKind: VideoBackdropKind;
+  bg0: string;
   bgStart: string;
   bgEnd: string;
   gridLine: string;
@@ -34,7 +41,17 @@ export interface MotionPalette {
   strokeWidth: number;
   activeStrokeWidth: number;
   hardShadow: boolean;
+  nodeCore: string;
+  chipStyle: "tinted" | "solid";
+  chipInk: string;
   glow: number;
+  headerKicker: string;
+  headerRule: string;
+  headerGlow: number;
+  progressTrack: string;
+  progressFrom: string;
+  progressTo: string;
+  transition: SceneTransitionKind;
   accentPrimary: string;
   accentSecondary: string;
   accentWarm: string;
@@ -49,67 +66,120 @@ export interface MotionPalette {
   captionBg: string;
   captionBorder: string;
   captionInk: string;
+  captionWeight: number;
+  captionRadius: number;
+  captionSize: number;
 }
 
-function themeToPalette(t: VideoTheme): MotionPalette {
+function resolvedToPalette(resolved: ResolvedVideoTheme): MotionPalette {
+  const t = resolved.tokens;
+  const c = resolved.color;
+  const radiusPx = t.surface.radius <= 0 ? 0 : Math.round(t.surface.radius * 14);
+  const chipStyle = t.surface.chip ?? "tinted";
+  const chipInk = resolved.pal(t.surface.chipInk ?? c.bg0);
+
+  let accentPrimary = c.cyan;
+  let accentSecondary = c.blue;
+  let accentWarm = c.amber;
+  if (resolved.id === "paper" || resolved.id === "brutalist" || t.mode === "light") {
+    accentPrimary = c.red;
+    accentSecondary = c.blue;
+    accentWarm = c.amber;
+  } else if (resolved.id === "chalk" || resolved.id === "ember") {
+    accentPrimary = c.amber;
+    accentSecondary = c.cyan;
+    accentWarm = c.teal;
+  }
+
   return {
-    name: t.id,
+    name: resolved.id,
+    tokens: t,
     mode: t.mode,
     bgKind: t.bg.kind,
-    bgStart: t.bg.start,
-    bgEnd: t.bg.end,
-    gridLine: t.bg.grid ?? "rgba(148, 163, 184, 0.06)",
+    bg0: c.bg0,
+    bgStart: t.bg.stopA ?? c.bg0,
+    bgEnd: t.bg.stopB ?? c.bg0,
+    gridLine: t.bg.grid ?? withAlpha(c.line, 0.35),
     gridStep: t.bg.gridStep ?? 72,
     grain: t.bg.grain ?? 0,
     rules: t.bg.rules ?? "",
     vignette: t.bg.vignette ?? 0,
-    blobs: t.bg.blobs,
-    particles: t.bg.particles,
-    blobPrimary: t.bg.blobPrimary ?? "rgba(56, 189, 248, 0.12)",
-    blobSecondary: t.bg.blobSecondary ?? "rgba(129, 140, 248, 0.11)",
-    blobWarm: t.bg.blobWarm ?? "rgba(251, 191, 36, 0.07)",
-    particle: t.bg.particle ?? "rgba(125, 211, 252, 0.30)",
-    displayFont: t.fonts.display,
-    bodyFont: t.fonts.body,
-    monoFont: t.fonts.mono,
-    displayWeight: t.fonts.displayWeight,
-    bodyWeight: t.fonts.bodyWeight,
-    kickerWeight: t.fonts.kickerWeight,
-    radius: t.surface.radius,
-    strokeWidth: t.surface.strokeWidth,
-    activeStrokeWidth: t.surface.activeStrokeWidth,
+    blobs: (t.bg.blobs ?? 0) > 0,
+    particles: (t.bg.particles ?? 0) > 0,
+    blobPrimary: withAlpha(c.amber, 0.08),
+    blobSecondary: withAlpha(c.violet, 0.09),
+    blobWarm: withAlpha(c.magenta, 0.07),
+    particle: withAlpha(c.cyan, 0.32),
+    displayFont: resolved.fonts.display,
+    bodyFont: resolved.fonts.body,
+    monoFont: resolved.fonts.mono,
+    displayWeight: resolved.fonts.displayWeight,
+    bodyWeight: resolved.fonts.bodyWeight,
+    kickerWeight: resolved.fonts.kickerWeight,
+    radius: radiusPx,
+    strokeWidth: t.surface.stroke,
+    activeStrokeWidth: t.surface.activeStroke ?? t.surface.stroke + 0.8,
     hardShadow: Boolean(t.surface.hardShadow),
-    glow: t.glow,
-    accentPrimary: t.colors.accentPrimary,
-    accentSecondary: t.colors.accentSecondary,
-    accentWarm: t.colors.accentWarm,
+    nodeCore: resolved.pal(t.surface.nodeCore),
+    chipStyle,
+    chipInk,
+    glow: typeof t.glow === "number" ? t.glow : 1,
+    headerKicker: resolved.pal(t.header.kicker),
+    headerRule: resolved.pal(t.header.rule),
+    headerGlow: t.header.glow,
+    progressTrack: resolved.pal(t.progress.track),
+    progressFrom: resolved.pal(t.progress.from),
+    progressTo: resolved.pal(t.progress.to),
+    transition: t.transition,
+    accentPrimary,
+    accentSecondary,
+    accentWarm,
     surface: t.surface.fill,
-    surfaceActive: t.surface.fillActive,
-    border: t.surface.border,
-    borderActive: t.surface.borderActive,
-    textPrimary: t.colors.textPrimary,
-    textSecondary: t.colors.textSecondary,
-    textMuted: t.colors.textMuted,
-    badgeText: t.colors.badgeText,
-    captionBg: t.colors.captionBg,
-    captionBorder: t.colors.captionBorder,
-    captionInk: t.colors.captionInk,
+    surfaceActive: t.surface.fillAlt,
+    border: c.line,
+    borderActive: resolved.pal(t.header.rule),
+    textPrimary: c.ink,
+    textSecondary: c.dim,
+    textMuted: c.faint,
+    badgeText: chipStyle === "solid" ? chipInk : c.bg0,
+    captionBg: t.caption.fill,
+    captionBorder: t.caption.stroke,
+    captionInk: resolved.pal(t.caption.ink),
+    captionWeight: t.caption.weight,
+    captionRadius: t.caption.radius,
+    captionSize: t.caption.size,
   };
 }
 
 export const MOTION_PALETTES: Record<VideoThemeId, MotionPalette> = {
-  paper: themeToPalette(VIDEO_THEMES.paper),
-  midnight: themeToPalette(VIDEO_THEMES.midnight),
-  chalk: themeToPalette(VIDEO_THEMES.chalk),
-  blueprint: themeToPalette(VIDEO_THEMES.blueprint),
-  "warm-print": themeToPalette(VIDEO_THEMES["warm-print"]),
-  brutalist: themeToPalette(VIDEO_THEMES.brutalist),
-  forest: themeToPalette(VIDEO_THEMES.forest),
+  midnight: resolvedToPalette(resolveThemeTokens("midnight")),
+  paper: resolvedToPalette(resolveThemeTokens("paper")),
+  blueprint: resolvedToPalette(resolveThemeTokens("blueprint")),
+  chalk: resolvedToPalette(resolveThemeTokens("chalk")),
+  ember: resolvedToPalette(resolveThemeTokens("ember")),
+  forest: resolvedToPalette(resolveThemeTokens("forest")),
+  brutalist: resolvedToPalette(resolveThemeTokens("brutalist")),
 };
 
-export function resolvePalette(themeName?: string): MotionPalette {
-  const theme = resolveVideoTheme(themeName);
-  return MOTION_PALETTES[theme.id] ?? MOTION_PALETTES.midnight;
+export function resolvePalette(
+  themeName?: string,
+  overrides?: VideoThemeOverrides,
+  legacyColors?: Partial<ThemeColorTokens>,
+  options?: {
+    strict?: boolean;
+    customThemes?: Record<string, VideoThemeTokens | VideoThemeOverrides>;
+  },
+): MotionPalette {
+  const resolved = resolveThemeTokens(themeName, overrides, legacyColors, options);
+  const hasCustom =
+    Boolean(overrides) ||
+    Boolean(legacyColors) ||
+    Boolean(options?.customThemes) ||
+    !(resolved.id in THEME_PRESETS);
+  if (!hasCustom && resolved.id in MOTION_PALETTES) {
+    return MOTION_PALETTES[resolved.id as VideoThemeId];
+  }
+  return resolvedToPalette(resolved);
 }
 
 export function clamp01(v: number): number {
@@ -275,7 +345,7 @@ function getCachedBackground(
   height: number,
   palette: MotionPalette,
 ): HTMLCanvasElement | null {
-  const key = `${palette.name}:${width}x${height}`;
+  const key = `${palette.name}:${palette.bgKind}:${palette.bg0}:${palette.bgStart}:${palette.bgEnd}:${width}x${height}`;
   const hit = bgCache.get(key);
   if (hit) return hit;
   const off = createOffscreenCanvas(ctx, width, height);
@@ -284,6 +354,7 @@ function getCachedBackground(
   if (!octx) return null;
   const grad = octx.createLinearGradient(0, 0, width, height);
   grad.addColorStop(0, palette.bgStart);
+  grad.addColorStop(0.55, palette.bg0);
   grad.addColorStop(1, palette.bgEnd);
   octx.fillStyle = grad;
   octx.fillRect(0, 0, width, height);
@@ -295,7 +366,8 @@ function getCachedBlobSprites(
   ctx: CanvasRenderingContext2D,
   palette: MotionPalette,
 ): HTMLCanvasElement[] | null {
-  const hit = blobSpriteCache.get(palette.name);
+  const cacheKey = `${palette.name}:${palette.blobPrimary}:${palette.blobSecondary}`;
+  const hit = blobSpriteCache.get(cacheKey);
   if (hit) return hit;
   const colors = [palette.blobPrimary, palette.blobSecondary];
   const sprites: HTMLCanvasElement[] = [];
@@ -313,7 +385,7 @@ function getCachedBlobSprites(
     octx.fillRect(0, 0, size, size);
     sprites.push(off);
   }
-  blobSpriteCache.set(palette.name, sprites);
+  blobSpriteCache.set(cacheKey, sprites);
   return sprites;
 }
 
@@ -1100,14 +1172,12 @@ export function drawGlobalProgressBar(
   const overall = clamp01((sceneIndex + sceneFrac) / safeTotal);
 
   ctx.save();
-  ctx.fillStyle = palette.border;
-  ctx.globalAlpha = 0.4;
+  ctx.fillStyle = palette.progressTrack;
   ctx.fillRect(0, 0, width, 4);
 
   const grad = ctx.createLinearGradient(0, 0, Math.max(8, width * overall), 0);
-  grad.addColorStop(0, palette.accentPrimary);
-  grad.addColorStop(0.7, palette.accentSecondary);
-  grad.addColorStop(1, palette.accentWarm);
+  grad.addColorStop(0, palette.progressFrom);
+  grad.addColorStop(1, palette.progressTo);
   ctx.globalAlpha = 0.95;
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, width * overall, 4);
@@ -1162,15 +1232,18 @@ export function drawGlowRing(
   color: string,
   alpha = 1,
   lineWidth = 2.5,
+  glowScale = 1,
 ): void {
   if (alpha <= 0.01 || r <= 0) return;
   ctx.save();
   ctx.strokeStyle = color;
-  ctx.globalAlpha = alpha * 0.22;
-  ctx.lineWidth = lineWidth * 3;
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.stroke();
+  if (glowScale > 0) {
+    ctx.globalAlpha = alpha * 0.22 * Math.min(1, glowScale);
+    ctx.lineWidth = lineWidth * 3;
+    ctx.stroke();
+  }
 
   ctx.globalAlpha = alpha;
   ctx.lineWidth = lineWidth;
@@ -1188,16 +1261,19 @@ export function drawGlowArc(
   color: string,
   alpha = 1,
   lineWidth = 4,
+  glowScale = 1,
 ): void {
   if (alpha <= 0.01 || r <= 0 || Math.abs(a1 - a0) < 0.005) return;
   ctx.save();
   ctx.strokeStyle = color;
   ctx.lineCap = "round";
-  ctx.globalAlpha = alpha * 0.22;
-  ctx.lineWidth = lineWidth * 2.4;
   ctx.beginPath();
   ctx.arc(x, y, r, a0, a1);
-  ctx.stroke();
+  if (glowScale > 0) {
+    ctx.globalAlpha = alpha * 0.22 * Math.min(1, glowScale);
+    ctx.lineWidth = lineWidth * 2.4;
+    ctx.stroke();
+  }
 
   ctx.globalAlpha = alpha;
   ctx.lineWidth = lineWidth;
@@ -1442,26 +1518,28 @@ export function drawChipLabel(
   color: string,
   bgColor: string,
   alpha = 1,
-  fontSize = 15,
-  fontFamily = "Segoe UI, Inter, Arial, sans-serif",
+  fontSize = 18,
+  fontFamily = '"Segoe UI", system-ui, sans-serif',
   radius?: number,
+  solid = false,
+  solidInk = "#ffffff",
 ): number {
   if (alpha <= 0.01 || !label.trim()) return 0;
   ctx.save();
   ctx.font = `700 ${fontSize}px ${fontFamily}`;
   const textW = ctx.measureText(label).width;
-  const w = Math.min(340, textW + 26);
-  const h = Math.max(28, fontSize + 13);
+  const w = Math.min(360, textW + 28);
+  const h = Math.max(30, fontSize + 14);
   const chipRadius = radius === undefined ? h / 2 : Math.min(radius, h / 2);
   ctx.globalAlpha = alpha;
   roundedRectPath(ctx, cx - w / 2, cy - h / 2, w, h, chipRadius);
-  ctx.fillStyle = bgColor;
+  ctx.fillStyle = solid ? color : bgColor;
   ctx.fill();
   ctx.strokeStyle = color;
   ctx.lineWidth = 1.4;
   ctx.stroke();
 
-  ctx.fillStyle = color;
+  ctx.fillStyle = solid ? solidInk : color;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(label, cx, cy + 0.5, w - 18);
@@ -1480,14 +1558,30 @@ export function drawCallout(
   bgColor: string,
   progress: number,
   alpha = 1,
+  glowScale = 1,
+  solid = false,
+  solidInk = "#ffffff",
 ): void {
   const p = clamp01(progress);
   if (p <= 0.02 || alpha <= 0.01) return;
   drawPolylinePath(ctx, [[x, y], [tx, ty]], easeOutCubic(seg(p, 0, 0.6)), color, alpha * 0.85, 2, {
     arrow: true,
   });
-  drawGlowRing(ctx, tx, ty, 8, color, alpha * seg(p, 0.5, 0.85), 2);
-  drawChipLabel(ctx, label, x, y, color, bgColor, alpha * seg(p, 0.3, 0.75), 14);
+  drawGlowRing(ctx, tx, ty, 8, color, alpha * seg(p, 0.5, 0.85), 2, glowScale);
+  drawChipLabel(
+    ctx,
+    label,
+    x,
+    y,
+    color,
+    bgColor,
+    alpha * seg(p, 0.3, 0.75),
+    17,
+    undefined,
+    undefined,
+    solid,
+    solidInk,
+  );
 }
 
 export function drawHighlightRing(
@@ -1639,6 +1733,7 @@ export function drawLogoReveal(
   timeSec: number,
   startSec = 0,
   iconName: VectorIconName = "sparkles",
+  glowScale = 1,
 ): void {
   const dp = easeInOutCubic(seg(timeSec, startSec, startSec + 0.75));
   const gp = easeInOutCubic(seg(timeSec, startSec + 0.25, startSec + 1.0));
@@ -1650,8 +1745,8 @@ export function drawLogoReveal(
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(sc, sc);
-  drawGlowRing(ctx, 0, 0, r * 1.15, ringColor, dp * 0.35, 1.5);
-  drawGlowArc(ctx, 0, 0, r, -Math.PI / 2, -Math.PI / 2 + dp * Math.PI * 2, ringColor, 0.95, 3);
+  drawGlowRing(ctx, 0, 0, r * 1.15, ringColor, dp * 0.35, 1.5, glowScale);
+  drawGlowArc(ctx, 0, 0, r, -Math.PI / 2, -Math.PI / 2 + dp * Math.PI * 2, ringColor, 0.95, 3, glowScale);
   if (gp > 0.02) {
     drawVectorIcon(ctx, iconName, 0, 0, r * 1.05, iconColor, gp);
   }
@@ -1672,15 +1767,15 @@ export function drawBarChart(
   timeSec: number,
   startSec: number,
   palette: MotionPalette,
-  fontFamily = "Segoe UI, Inter, Arial, sans-serif",
+  fontFamily = palette.bodyFont,
 ): void {
   if (data.length === 0) return;
   const maxVal = Math.max(1, ...data.map((d) => Math.abs(d.value)));
   const n = data.length;
   const padX = 24;
   const chartW = Math.max(120, box.width - padX * 2);
-  const baseY = box.y + box.height - 34;
-  const maxBarH = Math.max(60, box.height - 74);
+  const baseY = box.y + box.height - 38;
+  const maxBarH = Math.max(60, box.height - 82);
   const slot = chartW / n;
   const barW = Math.min(72, slot * 0.56);
   const accents = [palette.accentPrimary, palette.accentSecondary, palette.accentWarm];
@@ -1702,9 +1797,9 @@ export function drawBarChart(
     if (bp > 0.01) {
       ctx.save();
       ctx.globalAlpha = Math.min(1, bp * 1.3);
-      roundedRectPath(ctx, cx - barW / 2, baseY - barH, barW, barH, 6);
+      roundedRectPath(ctx, cx - barW / 2, baseY - barH, barW, barH, Math.min(6, palette.radius));
       ctx.fillStyle = col;
-      ctx.globalAlpha = 0.25 + 0.55 * bp;
+      ctx.globalAlpha = palette.mode === "light" ? 0.85 : 0.25 + 0.55 * bp;
       ctx.fill();
       ctx.globalAlpha = Math.min(1, bp * 1.3);
       ctx.strokeStyle = col;
@@ -1716,7 +1811,7 @@ export function drawBarChart(
         const valText = `${Math.round(d.value * 10) / 10}${d.suffix ?? ""}`;
         ctx.save();
         ctx.globalAlpha = seg(bp, 0.55, 0.95);
-        ctx.font = `700 16px ${fontFamily}`;
+        ctx.font = `700 22px ${fontFamily}`;
         ctx.fillStyle = col;
         ctx.textAlign = "center";
         ctx.textBaseline = "bottom";
@@ -1726,8 +1821,8 @@ export function drawBarChart(
     }
 
     ctx.save();
-    ctx.globalAlpha = Math.max(0.35, bp);
-    ctx.font = `600 15px ${fontFamily}`;
+    ctx.globalAlpha = Math.max(0.45, bp);
+    ctx.font = `600 20px ${fontFamily}`;
     ctx.fillStyle = palette.textSecondary;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
@@ -1747,10 +1842,11 @@ export function drawDonutGauge(
   color: string,
   trackColor: string,
   width = 12,
+  glowScale = 1,
 ): void {
   const frac = clamp01(fraction);
   const p = easeOutCubic(clamp01(progress));
-  drawGlowRing(ctx, cx, cy, r, trackColor, 0.45, width);
+  drawGlowRing(ctx, cx, cy, r, trackColor, 0.45, width, 0);
   if (p > 0.01 && frac > 0) {
     drawGlowArc(
       ctx,
@@ -1762,6 +1858,7 @@ export function drawDonutGauge(
       color,
       0.95,
       width,
+      glowScale,
     );
   }
 }

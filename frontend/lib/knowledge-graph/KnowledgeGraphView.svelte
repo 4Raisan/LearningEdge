@@ -77,7 +77,7 @@
     // Deep clone to allow mutable physics state without mutating static data
     currentNodes = domain.nodes.map((n) => ({ ...n }));
     currentEdges = domain.edges.map((e) => ({ ...e }));
-    selectedNodeId = domain.centralNodeId ?? currentNodes[0]?.id ?? null;
+    selectedNodeId = null;
 
     // Apply layout positions
     applyLayoutMode(layoutMode, currentNodes, currentEdges, domain.centralNodeId);
