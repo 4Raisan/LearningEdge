@@ -1,8 +1,14 @@
 <script lang="ts">
-  import { VIDEO_THEME_OPTIONS, normalizeVideoThemeId } from "../renderer/theme";
+  import {
+    DEFAULT_VIDEO_THEME_ID,
+    getVideoThemeOptions,
+    isKnownVideoTheme,
+    normalizeVideoThemeId,
+    subscribeThemeRegistry,
+  } from "../renderer/theme";
 
   let {
-    value = $bindable<string>("paper"),
+    value = $bindable<string>(DEFAULT_VIDEO_THEME_ID),
     label = "Video theme",
   }: {
     value?: string;
@@ -11,14 +17,22 @@
 
   let open = $state(false);
   let rootEl: HTMLDivElement | undefined = $state();
+  let options = $state(getVideoThemeOptions());
 
-  let normalizedId = $derived(normalizeVideoThemeId(value || "paper"));
+  $effect(() =>
+    subscribeThemeRegistry(() => {
+      options = getVideoThemeOptions();
+    })
+  );
+
+  let normalizedId = $derived(normalizeVideoThemeId(value || DEFAULT_VIDEO_THEME_ID));
   let selected = $derived(
-    VIDEO_THEME_OPTIONS.find((opt) => opt.id === normalizedId) ?? VIDEO_THEME_OPTIONS[0]
+    options.find((opt) => opt.id === normalizedId) ?? options[0]
   );
 
   function choose(id: string) {
-    value = id;
+    if (!isKnownVideoTheme(id)) return;
+    value = normalizeVideoThemeId(id);
     open = false;
   }
 
@@ -66,7 +80,7 @@
 
   {#if open}
     <div class="popover" role="listbox" aria-label={label}>
-      {#each VIDEO_THEME_OPTIONS as opt (opt.id)}
+      {#each options as opt (opt.id)}
         {@const active = opt.id === selected.id}
         <button
           type="button"

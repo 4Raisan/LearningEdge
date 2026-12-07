@@ -7,11 +7,11 @@
   $effect(()=>{saveSize("recents",recentWidth);saveSize("portal",portalWidth);localStorage.setItem("recents-collapsed",String(collapsed))});
   export function resetLayout(){collapsed=false;recentWidth=.14;portalWidth=.38}
 
-  import { normalizeVideoThemeId } from "../lib/renderer/theme";
+  import { DEFAULT_VIDEO_THEME_ID, normalizeVideoThemeId } from "../lib/renderer/theme";
   let portrait=$state(false);
   let {settings=$bindable()}:{settings:import("../lib/studio").Preferences}=$props();
   const savedVideoTheme = settings.videoTheme ?? localStorage.getItem("video-theme");
-  let videoTheme=$state<string>(savedVideoTheme ? normalizeVideoThemeId(savedVideoTheme) : "paper");
+  let videoTheme=$state<string>(savedVideoTheme ? normalizeVideoThemeId(savedVideoTheme) : DEFAULT_VIDEO_THEME_ID);
   $effect(()=>{
     const id = normalizeVideoThemeId(videoTheme);
     localStorage.setItem("video-theme", id);

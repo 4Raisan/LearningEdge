@@ -1,3 +1,5 @@
+import { DEFAULT_VIDEO_THEME_ID, isKnownVideoTheme, normalizeVideoThemeId } from "./renderer/theme";
+
 export type Choice = {
   provider: "ollama" | "codex_cli" | "antigravity" | "open_ai" | "gemini";
   endpoint?: string;
@@ -129,12 +131,19 @@ export function preferences(): Preferences {
         defaults[role] = normalizeChoice(saved[role]);
       }
     }
-    const presetTheme =
+    const rawTheme =
       typeof saved.videoTheme === "string" && saved.videoTheme.trim()
         ? saved.videoTheme.trim()
         : localStorage.getItem("video-theme")?.trim();
-    if (presetTheme) {
-      defaults.videoTheme = presetTheme;
+    if (rawTheme) {
+      if (isKnownVideoTheme(rawTheme)) {
+        defaults.videoTheme = normalizeVideoThemeId(rawTheme);
+      } else {
+        console.warn(`[LearningEdge] Rejected unknown saved video theme "${rawTheme}"; reverting to "${DEFAULT_VIDEO_THEME_ID}".`);
+        defaults.videoTheme = DEFAULT_VIDEO_THEME_ID;
+      }
+    } else {
+      defaults.videoTheme = DEFAULT_VIDEO_THEME_ID;
     }
   } catch {
     /* Use the offline defaults when storage is unavailable. */
