@@ -88,10 +88,11 @@ async function runPaginate(inputPath: string, outputPath: string, themeArg?: str
     customThemes,
   });
 
-  const paginated = paginateScenes(scenes, width, height, undefined, resolvedTheme.id);
+  const layoutFonts = { display: resolvedTheme.fonts.display, body: resolvedTheme.fonts.body };
+  const paginated = paginateScenes(scenes, width, height, undefined, layoutFonts);
   const audits = paginated.map((scene) => ({
     scene_id: scene.scene_id,
-    metrics: auditSceneLayout(scene, width, height, undefined, resolvedTheme.id),
+    metrics: auditSceneLayout(scene, width, height, undefined, layoutFonts),
   }));
 
   for (const a of audits) {
@@ -132,7 +133,8 @@ async function runStill(
   const cues = job.cues ?? [];
   const showCaptions = job.show_captions ?? true;
 
-  const audit = auditSceneLayout(job.scene, width, height, undefined, resolvedTheme.id);
+  const layoutFonts = { display: resolvedTheme.fonts.display, body: resolvedTheme.fonts.body };
+  const audit = auditSceneLayout(job.scene, width, height, undefined, layoutFonts);
   if (
     audit.min_font_size < THEME.minFontSize ||
     audit.max_overlap_count > 0 ||
@@ -199,7 +201,8 @@ async function runRender(inputPath: string) {
     throw new Error("Missing output_mp4 in render job JSON.");
   }
 
-  const audit = auditSceneLayout(job.scene, width, height, undefined, resolvedTheme.id);
+  const layoutFonts = { display: resolvedTheme.fonts.display, body: resolvedTheme.fonts.body };
+  const audit = auditSceneLayout(job.scene, width, height, undefined, layoutFonts);
   if (
     audit.min_font_size < THEME.minFontSize ||
     audit.max_overlap_count > 0 ||

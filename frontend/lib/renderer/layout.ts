@@ -139,14 +139,19 @@ function resolveVisualMode(
   return "split";
 }
 
-interface ResolvedMeasureFonts {
+export interface LayoutFontPair {
   display: string;
   body: string;
 }
 
-function getLayoutFonts(theme?: string): ResolvedMeasureFonts {
+type ResolvedMeasureFonts = LayoutFontPair;
+
+function getLayoutFonts(theme?: string | LayoutFontPair): ResolvedMeasureFonts {
   if (!theme) {
     return { display: THEME.fontFamily, body: THEME.fontFamily };
+  }
+  if (typeof theme !== "string") {
+    return theme;
   }
   const resolved = resolveThemeTokens(theme);
   return { display: resolved.fonts.display, body: resolved.fonts.body };
@@ -313,7 +318,7 @@ export function computeSceneLayout(
   width: number = THEME.width,
   height: number = THEME.height,
   ctx?: TextMeasureContext,
-  theme?: string
+  theme?: string | LayoutFontPair
 ): ComputedSceneLayout {
   const fonts = getLayoutFonts(theme);
   const innerW = width - THEME.safeMargin * 2;
@@ -747,7 +752,7 @@ export function auditSceneLayout(
   width: number = THEME.width,
   height: number = THEME.height,
   ctx?: TextMeasureContext,
-  theme?: string
+  theme?: string | LayoutFontPair
 ): LayoutMetrics {
   const layout = computeSceneLayout(scene, width, height, ctx, theme);
   const boxes = layout.boundingBoxes;
@@ -890,7 +895,7 @@ export function paginateScene(
   width: number = THEME.width,
   height: number = THEME.height,
   ctx?: TextMeasureContext,
-  theme?: string
+  theme?: string | LayoutFontPair
 ): SceneSpec[] {
   const fonts = getLayoutFonts(theme);
   if (scene.items.length <= 1) {
@@ -1117,7 +1122,7 @@ export function paginateScenes(
   width: number = THEME.width,
   height: number = THEME.height,
   ctx?: TextMeasureContext,
-  theme?: string
+  theme?: string | LayoutFontPair
 ): SceneSpec[] {
   return scenes.flatMap((s) => paginateScene(s, width, height, ctx, theme));
 }
