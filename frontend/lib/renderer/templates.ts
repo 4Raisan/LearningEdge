@@ -1,5 +1,5 @@
 import Konva from "konva";
-import { computeSceneLayout, wrapTextLines } from "./layout";
+import { computeSceneLayout, measureTextWidth, wrapTextLines, type LayoutFontPair, type TextMeasureContext } from "./layout";
 import { renderSceneVisual } from "./motionVisuals";
 import {
   THEME,
@@ -49,16 +49,101 @@ function getCachedLayout(
   scene: SceneSpec,
   width: number,
   height: number,
-  themeKey: string
+  themeKey: string,
+  fonts: LayoutFontPair
 ): ComputedSceneLayout {
-  const key = `${scene.scene_id}:${themeKey}:${width}x${height}:${scene.items.length}:${scene.title}:${scene.subtitle ?? ""}`;
+  const key = `${scene.scene_id}:${themeKey}:${fonts.display}:${fonts.body}:${width}x${height}:${scene.items.length}:${scene.title}:${scene.subtitle ?? ""}`;
   const hit = layoutCache.get(scene);
   if (hit && hit.key === key) {
     return hit.layout;
   }
-  const computed = computeSceneLayout(scene, width, height, undefined, themeKey);
+  const computed = computeSceneLayout(scene, width, height, undefined, fonts);
   layoutCache.set(scene, { key, layout: computed });
   return computed;
+}
+
+export interface ComputedCaptionLayout {
+  fontSize: number;
+  lines: string[];
+  truncated: boolean;
+  lineHeight: number;
+  padY: number;
+  bottomMargin: number;
+  boxX: number;
+  boxY: number;
+  boxWidth: number;
+  boxHeight: number;
+}
+
+/**
+ * Computes bottom-anchored caption layout enforced at >= 5% frame-height legibility floor.
+ * Clamps wrapped line count inside the reserved `captionZoneHeight` band (ellipsis on the last
+ * fitting line when over-long) so 3+ line captions can never overlap scene content above.
+ */
+export function computeCaptionLayout(
+  caption: string,
+  width: number,
+  height: number,
+  palette: Pick<MotionPalette, "captionSize" | "captionWeight" | "bodyFont">,
+  ctx?: TextMeasureContext
+): ComputedCaptionLayout {
+  const scale = Math.min(width, height) / 1080;
+  const fontSize = Math.max(
+    Math.round(height * 0.05),
+    Math.round(palette.captionSize * scale)
+  );
+  const capWeight = (String(palette.captionWeight) === "700" ? "700" : "600") as "600" | "700";
+  const boxX = THEME.safeMargin;
+  const boxWidth = Math.max(240, width - THEME.safeMargin * 2);
+  const maxTextW = Math.max(200, boxWidth - 48);
+  const lineHeight = Math.ceil(fontSize * 1.24);
+  const padY = 10;
+  const bottomMargin = Math.max(10, Math.round(height * 0.014));
+  const maxBoxH = Math.max(lineHeight + padY * 2, THEME.captionZoneHeight - bottomMargin);
+  const maxLines = Math.max(1, Math.floor((maxBoxH - padY * 2) / lineHeight));
+
+  const wrapped = wrapTextLines(caption, maxTextW, fontSize, capWeight, ctx, palette.bodyFont);
+  let truncated = false;
+  let lines = wrapped;
+  if (wrapped.length > maxLines) {
+    truncated = true;
+    lines = wrapped.slice(0, maxLines);
+    const tail = lines[lines.length - 1] ?? "";
+    const words = tail.split(/\s+/).filter(Boolean);
+    let trimmed = "";
+    while (words.length > 0) {
+      const candidate = `${words.join(" ")}…`;
+      if (measureTextWidth(candidate, fontSize, capWeight, ctx, palette.bodyFont) <= maxTextW) {
+        trimmed = candidate;
+        break;
+      }
+      words.pop();
+    }
+    if (!trimmed) {
+      let raw = tail;
+      while (raw.length > 1 && measureTextWidth(`${raw}…`, fontSize, capWeight, ctx, palette.bodyFont) > maxTextW) {
+        raw = raw.slice(0, -1);
+      }
+      trimmed = `${raw}…`;
+    }
+    lines[lines.length - 1] = trimmed;
+  }
+
+  const boxHeight = Math.max(1, lines.length) * lineHeight + padY * 2;
+  const boxY = Math.max(8, height - bottomMargin - boxHeight);
+
+  return {
+    fontSize,
+    lines,
+    truncated,
+    lineHeight,
+    padY,
+    bottomMargin,
+    boxX,
+    boxY,
+    boxWidth,
+    boxHeight,
+  };
 }
 
 function applySceneTransition(
@@ -449,7 +534,10 @@ export function renderSceneAtTime(
     stage.add(layer);
   }
 
-  const layout = getCachedLayout(scene, width, height, palette.name);
+  const layout = getCachedLayout(scene, width, height, palette.name, {
+    display: palette.displayFont,
+    body: palette.bodyFont,
+  });
   const introP = progressWindow(timeMs, 0, 520);
   const transitionKind = options?.transition ?? palette.transition;
   const transitionP = progressWindow(timeMs, 0, 450);
@@ -787,51 +875,39 @@ export function renderSceneAtTime(
 
         ctx.restore();
 
-        // 5. Bottom-anchored legible caption box (>= 5% frame height; grows upward on larger sizes)
+        // 5. Bottom-anchored legible caption box (>= 5% frame height; clamped to reserved caption zone)
         if (showCaptions) {
           const caption = activeCueText(timeMs, cues);
           if (caption) {
-            const scale = Math.min(width, height) / 1080;
-            const captionFontSize = Math.max(
-              Math.round(height * 0.05),
-              Math.round(palette.captionSize * scale)
-            );
-            const capWeight = (String(palette.captionWeight) === "700" ? "700" : "600") as "600" | "700";
-            const maxTextW = Math.max(200, width - THEME.safeMargin * 2 - 48);
-            const lines = wrapTextLines(
+            const cap = computeCaptionLayout(
               caption,
-              maxTextW,
-              captionFontSize,
-              capWeight,
-              ctx as unknown as { font: string; measureText(t: string): { width: number } },
-              palette.bodyFont
+              width,
+              height,
+              palette,
+              ctx as unknown as TextMeasureContext
             );
-            const lineH = Math.ceil(captionFontSize * 1.24);
-            const padY = 10;
-            const boxH = Math.max(1, lines.length) * lineH + padY * 2;
-            const bottomMargin = Math.max(10, Math.round(height * 0.014));
-            const capY = Math.max(8, height - bottomMargin - boxH);
+            const maxTextW = Math.max(200, cap.boxWidth - 48);
 
             ctx.save();
             roundedRectPath(
               ctx,
-              THEME.safeMargin,
-              capY,
-              width - THEME.safeMargin * 2,
-              boxH,
-              Math.min(palette.captionRadius, boxH / 2)
+              cap.boxX,
+              cap.boxY,
+              cap.boxWidth,
+              cap.boxHeight,
+              Math.min(palette.captionRadius, cap.boxHeight / 2)
             );
             ctx.fillStyle = palette.captionBg;
             ctx.fill();
             ctx.strokeStyle = palette.captionBorder;
             ctx.lineWidth = 1.4;
             ctx.stroke();
-            ctx.font = `${palette.captionWeight} ${captionFontSize}px ${palette.bodyFont}`;
+            ctx.font = `${palette.captionWeight} ${cap.fontSize}px ${palette.bodyFont}`;
             ctx.fillStyle = palette.captionInk;
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
-            lines.forEach((ln, idx) => {
-              ctx.fillText(ln, width / 2, capY + padY + lineH * (idx + 0.5), maxTextW);
+            cap.lines.forEach((ln, idx) => {
+              ctx.fillText(ln, width / 2, cap.boxY + cap.padY + cap.lineHeight * (idx + 0.5), maxTextW);
             });
             ctx.restore();
           }
