@@ -10,10 +10,12 @@
     scene,
     cues = [],
     showCaptions = true,
+    theme = "paper",
   }: {
     scene: SceneSpec;
     cues?: SentenceCue[];
     showCaptions?: boolean;
+    theme?: string;
   } = $props();
 
   let containerEl: HTMLDivElement | undefined = $state();
@@ -52,6 +54,7 @@
         showCaptions,
         width: THEME.width,
         height: THEME.height,
+        theme,
       });
     }
   });
@@ -99,6 +102,7 @@
       showCaptions,
       width: THEME.width,
       height: THEME.height,
+      theme,
     });
   });
 

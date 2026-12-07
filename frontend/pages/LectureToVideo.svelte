@@ -6,7 +6,11 @@
   $effect(()=>{saveSize("recents",recentWidth);saveSize("portal",portalWidth);localStorage.setItem("recents-collapsed",String(collapsed))});
   export function resetLayout(){collapsed=false;recentWidth=.14;portalWidth=.38}
 
-  let portrait=$state(false), videoTheme=$state("night");
+  import { VIDEO_THEME_OPTIONS, normalizeVideoThemeId, type VideoThemeId } from "../lib/renderer/theme";
+  let portrait=$state(false);
+  const savedVideoTheme = localStorage.getItem("video-theme");
+  let videoTheme=$state<VideoThemeId>(savedVideoTheme ? normalizeVideoThemeId(savedVideoTheme) : "paper");
+  $effect(()=>{localStorage.setItem("video-theme",videoTheme)});
   import { invokeTauri, isTauriRuntime, resolveVideoUrl, type RunArtifactsBundle } from "../lib/tauriApi";
   interface LectureItem {
     id: string;
@@ -417,7 +421,7 @@
           <span class="metric-hint">Press <strong>Enter</strong> to submit · <strong>Shift+Enter</strong> for newline</span>
         </div>
 
-        <div class="render-options"><label>Ratio <select bind:value={portrait}><option value={false}>16:9</option><option value={true}>9:16</option></select></label><label>Video theme <select bind:value={videoTheme}><option value="night">Night</option><option value="light">Light</option><option value="forest">Forest</option></select></label><label class="depth">Note depth <select bind:value={depth}><option value="brief">Brief</option><option value="standard">Standard</option><option value="deep">Deep</option></select></label></div>
+        <div class="render-options"><label>Ratio <select bind:value={portrait}><option value={false}>16:9</option><option value={true}>9:16</option></select></label><label>Video theme <select bind:value={videoTheme}>{#each VIDEO_THEME_OPTIONS as opt}<option value={opt.id}>{opt.label}</option>{/each}</select></label><label class="depth">Note depth <select bind:value={depth}><option value="brief">Brief</option><option value="standard">Standard</option><option value="deep">Deep</option></select></label></div>
         <div class="input-actions">
           <ModelPicker label="Lecture video" bind:choice={settings.video}/>
           <button
