@@ -1,6 +1,6 @@
 # References — mined craft, not installed pipelines
 
-Curated copies of MIT- and Apache-2.0-licensed skill references, adapted for the LearningEdge Konva motion-graphics engine and ported from `_studio`. The source packs target Remotion/GSAP/Lottie pipelines; we do NOT install or run them (studio contract: one engine). These docs are design guidance only.
+Curated copies of MIT- and Apache-2.0-licensed skill references, adapted for the LearningEdge Konva motion-graphics engine from the companion Motion Studio workspace. The source packs target Remotion/GSAP/Lottie pipelines; we do NOT install or run them (studio contract: one engine). These docs are design guidance only.
 Fetched 2026-11-22 (initial packs) and 2026-12-07 (second pass).
 
 | Folder | Source repo | Licence | What we took |
