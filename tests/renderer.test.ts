@@ -5,8 +5,9 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { auditSceneLayout, computeSceneLayout, paginateScene, paginateScenes } from "../frontend/lib/renderer/layout";
 import { routeDiagramEdge, sanitizeSvgMarkup, type DiagramNodeBox } from "../frontend/lib/renderer/motionVisuals";
-import { extractCanvasRgbaBuffer, renderSceneAtTime, type NativePixelCanvasLike } from "../frontend/lib/renderer/templates";
+import { computeCaptionLayout, extractCanvasRgbaBuffer, renderSceneAtTime, type NativePixelCanvasLike } from "../frontend/lib/renderer/templates";
 import {
+  DEFAULT_VIDEO_THEME_ID,
   mergeTokens,
   normalizeVideoThemeId,
   pal,
@@ -20,6 +21,7 @@ import {
   VIDEO_THEMES,
   withAlpha,
 } from "../frontend/lib/renderer/theme";
+import { resolvePalette } from "../frontend/lib/renderer/visualKit";
 import type { SceneSpec, SentenceCue } from "../frontend/lib/renderer/types";
 
 const denseFixturePath = path.resolve(
@@ -534,7 +536,8 @@ describe("Shared Konva Scene Layout, Pagination, and Renderer", () => {
   });
 
   it("enforces studio token contract, WCAG contrast, layout audits, and distinct pixel output across all presets", () => {
-    expect(normalizeVideoThemeId("")).toBe("midnight");
+    expect(DEFAULT_VIDEO_THEME_ID).toBe("paper");
+    expect(normalizeVideoThemeId("")).toBe("paper");
     expect(normalizeVideoThemeId("night")).toBe("midnight");
     expect(normalizeVideoThemeId("light")).toBe("paper");
     expect(normalizeVideoThemeId("chalkboard")).toBe("chalk");
@@ -691,7 +694,7 @@ describe("Shared Konva Scene Layout, Pagination, and Renderer", () => {
       renderedFrames.set(opt.id, buf);
 
       // Verify corner pixels match light stock on light themes (zero navy corner leak)
-      if (VIDEO_THEMES[opt.id].mode === "light") {
+      if (VIDEO_THEMES[opt.id as keyof typeof VIDEO_THEMES].mode === "light") {
         const cornerIdx = (12 * THEME.width + 12) * 4;
         const cornerLum = 0.2126 * buf[cornerIdx] + 0.7152 * buf[cornerIdx + 1] + 0.0722 * buf[cornerIdx + 2];
         expect(cornerLum).toBeGreaterThan(200);
@@ -720,7 +723,7 @@ describe("Shared Konva Scene Layout, Pagination, and Renderer", () => {
     expect(withAlpha("#abc", 0.25)).toBe("rgba(170, 187, 204, 0.25)");
     expect(withAlpha("rgb(10, 20, 30)", 0.4)).toBe("rgba(10, 20, 30, 0.4)");
 
-    // 2. Resolution precedence: preset -> themeOverrides -> legacyColors
+    // 2. Resolution precedence: preset -> themeOverrides -> legacyColors, plus customThemes inheritance
     const precedence = resolveThemeTokens(
       "paper",
       { glow: 0.2, color: { red: "#991122" } },
@@ -729,7 +732,15 @@ describe("Shared Konva Scene Layout, Pagination, and Renderer", () => {
     expect(precedence.tokens.glow).toBe(0.2);
     expect(precedence.color.red).toBe("#770011");
 
-    // 3. Registering & unregistering a custom project theme without touching renderer code
+    // Partial customThemes override on a named preset must inherit that preset (paper), not midnight
+    const customInheritPaper = resolveThemeTokens("paper", undefined, undefined, {
+      customThemes: { paper: { glow: 0.15 } },
+    });
+    expect(customInheritPaper.tokens.mode).toBe("light");
+    expect(customInheritPaper.color.bg0).toBe("#f5f0e6");
+    expect(customInheritPaper.tokens.glow).toBe(0.15);
+
+    // 3. Registering & unregistering a custom project theme (and preset override via resolvePalette)
     registerTheme("studio-custom", {
       mode: "dark",
       color: { bg0: "#14101a", panel: "#211a2c", ink: "#f5f3ff", amber: "#f59e0b" },
@@ -737,6 +748,7 @@ describe("Shared Konva Scene Layout, Pagination, and Renderer", () => {
       bg: { kind: "flat", vignette: 0.15 },
     });
     try {
+      expect(normalizeVideoThemeId("studio-custom")).toBe("studio-custom");
       const custom = resolveThemeTokens("studio-custom");
       expect(custom.id).toBe("studio-custom");
       expect(custom.fellBack).toBe(false);
@@ -746,7 +758,45 @@ describe("Shared Konva Scene Layout, Pagination, and Renderer", () => {
       expect(unregisterTheme("studio-custom")).toBe(true);
     }
 
-    // 4. Loud unknown theme gate (strict throws; non-strict logs console.warn + flags fellBack)
+    registerTheme("paper", { glow: 0.4, color: { red: "#7c2d12" } });
+    try {
+      const overriddenPal = resolvePalette("paper");
+      expect(overriddenPal.glow).toBe(0.4);
+      expect(overriddenPal.accentPrimary).toBe("#7c2d12");
+    } finally {
+      expect(unregisterTheme("paper")).toBe(true);
+    }
+    expect(resolvePalette("paper").glow).toBe(0);
+
+    // 3b. Theme-aware layout font measurement supports LayoutFontPair directly (custom monospace body wraps wider)
+    const monoFontPair = { display: resolveThemeTokens("blueprint").fonts.display, body: resolveThemeTokens("blueprint").fonts.mono };
+    const serifFontPair = { display: resolveThemeTokens("paper").fonts.display, body: resolveThemeTokens("paper").fonts.body };
+    const longLineScene: SceneSpec = {
+      scene_id: "font-layout-check",
+      base_scene_id: "font-layout-check",
+      part_index: 1,
+      part_total: 1,
+      title: "Font Pair Measurement",
+      template: "concept_reveal",
+      note_point_ids: ["np-1"],
+      source_refs: ["src-1"],
+      narration_sentences: ["Font differences affect line wrapping."],
+      items: [
+        {
+          id: "fl-1",
+          label: "Wrapping Sensitivity",
+          detail: "Monospace glyphs consume noticeably more horizontal advance width than proportional humanist glyphs in narrow split layouts.",
+          cue_index: 0,
+        },
+      ],
+    };
+    const monoLayout = computeSceneLayout(longLineScene, THEME.width, THEME.height, undefined, monoFontPair);
+    const serifLayout = computeSceneLayout(longLineScene, THEME.width, THEME.height, undefined, serifFontPair);
+    expect(monoLayout.positionedItems[0].detailLines.length).toBeGreaterThanOrEqual(
+      serifLayout.positionedItems[0].detailLines.length
+    );
+
+    // 4. Loud unknown theme gate (strict throws; non-strict logs console.warn + flags fellBack to paper)
     expect(() =>
       resolveThemeTokens("nonexistent-theme-xyz", undefined, undefined, { strict: true })
     ).toThrow(UnknownVideoThemeError);
@@ -760,13 +810,13 @@ describe("Shared Konva Scene Layout, Pagination, and Renderer", () => {
       const fallback = resolveThemeTokens("nonexistent-theme-xyz");
       expect(fallback.fellBack).toBe(true);
       expect(fallback.unknownTheme).toBe("nonexistent-theme-xyz");
-      expect(fallback.id).toBe("midnight");
+      expect(fallback.id).toBe("paper");
       expect(warnings.some((w) => w.includes("nonexistent-theme-xyz"))).toBe(true);
     } finally {
       console.warn = warnOrig;
     }
 
-    // 5. Backward compatibility pixel parity: "" === midnight === night, light === paper
+    // 5. Default & alias pixel parity: "" === paper === light, "night" === midnight, forest distinct
     const sample: SceneSpec = {
       scene_id: "compat-parity",
       base_scene_id: "compat-parity",
@@ -782,7 +832,7 @@ describe("Shared Konva Scene Layout, Pagination, and Renderer", () => {
           id: "it-1",
           badge: "Compat",
           label: "Preset Default",
-          detail: "Empty string, night, light, and forest remain valid.",
+          detail: "Empty string defaults to paper while night, light, and forest remain valid.",
           cue_index: 0,
         },
       ],
@@ -812,15 +862,28 @@ describe("Shared Konva Scene Layout, Pagination, and Renderer", () => {
     const paperBuf = renderFrame("paper");
     const forestBuf = renderFrame("forest");
 
-    expect(Buffer.compare(emptyBuf, midnightBuf)).toBe(0);
-    expect(Buffer.compare(nightBuf, midnightBuf)).toBe(0);
+    expect(Buffer.compare(emptyBuf, paperBuf)).toBe(0);
     expect(Buffer.compare(lightBuf, paperBuf)).toBe(0);
-    expect(Buffer.compare(forestBuf, midnightBuf)).not.toBe(0);
+    expect(Buffer.compare(nightBuf, midnightBuf)).toBe(0);
+    expect(Buffer.compare(forestBuf, paperBuf)).not.toBe(0);
     // Forest top-left corner has dark emerald channel dominance (g > b >= r)
     const fIdx = (12 * THEME.width + 12) * 4;
     expect(forestBuf[fIdx + 1]).toBeGreaterThan(forestBuf[fIdx]);
 
-    // 6. Larger caption grows upward while bottom edge stays anchored inside [0, height]
+    // 6. Over-long (3+/4+ line) caption clamping preserves >= 5% font height and never enters content zone
+    const overLongCaption =
+      "Spaced repetition schedules each recall review right before your memory trace decays too deeply, strengthening neural consolidation across expanding intervals without wasting study hours on material you already retain effortlessly over long multi-week examination cycles.";
+    for (const themeId of ["paper", "midnight", "blueprint"] as const) {
+      const palTheme = resolvePalette(themeId);
+      const cap = computeCaptionLayout(overLongCaption, THEME.width, THEME.height, palTheme);
+      expect(cap.fontSize).toBeGreaterThanOrEqual(Math.round(THEME.height * 0.05));
+      expect(cap.truncated).toBe(true);
+      expect(cap.lines.length).toBeLessThanOrEqual(2);
+      expect(cap.lines[cap.lines.length - 1].endsWith("…")).toBe(true);
+      expect(cap.boxY).toBeGreaterThanOrEqual(THEME.height - THEME.captionZoneHeight);
+      expect(cap.boxY + cap.boxHeight).toBeLessThanOrEqual(THEME.height);
+    }
+
     const oversizedCapBuf = renderFrame("paper", 84);
     expect(Buffer.compare(oversizedCapBuf, paperBuf)).not.toBe(0);
   });
