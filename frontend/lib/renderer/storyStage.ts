@@ -95,6 +95,18 @@ function getLoadedPlateImage(path?: string | null): HTMLImageElement | null {
 }
 
 /**
+ * Computes anatomical elbow bend direction for `twoBoneIK`:
+ * - Reaching mostly horizontally: elbows drop downward (natural gravity).
+ * - Hanging mostly vertically: elbows bow outward away from the torso.
+ */
+export function computeArmElbowBendDir(dx: number, dy: number, isRight: boolean): 1 | -1 {
+  if (Math.abs(dx) > Math.abs(dy) * 0.6) {
+    return dx >= 0 ? 1 : -1;
+  }
+  return isRight ? -1 : 1;
+}
+
+/**
  * Exact 2-bone analytical Inverse Kinematics adapted from
  * kaomei/stickman-video-director (MIT) so limbs smoothly articulate without detaching.
  */
@@ -206,11 +218,12 @@ export function drawStoryPuppet(ctx: CanvasRenderingContext2D, opts: StoryPuppet
     const sx = x + sideSign * 14 * s;
     const sy = shoulderY + 6 * s;
     const fallbackTarget = {
-      x: sx + sideSign * 18 * s,
+      x: sx + sideSign * 22 * s,
       y: sy + armUpper + armLower - 14 * s,
     };
     const tgt = isRight ? (opts.rightTarget ?? fallbackTarget) : (opts.leftTarget ?? fallbackTarget);
-    const ik = twoBoneIK(sx, sy, tgt.x, tgt.y, armUpper, armLower, sideSign * facing);
+    const bendDir = computeArmElbowBendDir(tgt.x - sx, tgt.y - sy, isRight);
+    const ik = twoBoneIK(sx, sy, tgt.x, tgt.y, armUpper, armLower, bendDir);
 
     ctx.save();
     ctx.strokeStyle = limbColor;
@@ -846,6 +859,7 @@ function drawStoryEnvironment(
   ctx: CanvasRenderingContext2D,
   id: string,
   setting: StorySettingKind,
+  action: StoryActionKind,
   width: number,
   height: number,
   timeMs: number,
@@ -982,9 +996,9 @@ function drawStoryEnvironment(
     }
   }
 
-  // Ground plane or bridge chasm
+  // Ground plane or bridge chasm (only cut open chasm during branch_experiment so compare_tools fulcrum never floats)
   ctx.save();
-  if (setting === "bridge") {
+  if (setting === "bridge" && action === "branch_experiment") {
     ctx.fillStyle = st.floorColor;
     ctx.fillRect(0, floorY, width * 0.34, height - floorY);
     ctx.fillRect(width * 0.66, floorY, width * 0.34, height - floorY);
@@ -1710,7 +1724,7 @@ export function renderStickmanStoryScene(
   ctx.scale(cam.scale, cam.scale);
 
   // 1. Setting background + floor/chasm
-  drawStoryEnvironment(ctx, id, beat.setting, width, height, timeMs, palette, st);
+  drawStoryEnvironment(ctx, id, beat.setting, beat.action, width, height, timeMs, palette, st);
 
   // 2. Physical props & visible cause-and-effect state changes
   const targets = drawStoryPropStage(ctx, id, beat, width, height, timeMs, palette, st);
@@ -1720,6 +1734,8 @@ export function renderStickmanStoryScene(
   const kai = beat.actors[0] ?? { id: "kai", name: "Kai", pose: "work", x_slot: 0.22, facing: 1 };
   const kaiWalk = kai.pose === "walk" || beat.progress < 0.18 ? t * 7 : null;
   const kaiX = (kai.x_slot ?? 0.22) * width;
+  const kaiSwing = Math.sin(t * 2.6) * 6;
+  const miraSwing = Math.cos(t * 2.6) * 6;
 
   drawStoryPuppet(ctx, {
     x: kaiX,
@@ -1739,8 +1755,8 @@ export function renderStickmanStoryScene(
     blink: (t % 3.4) > 3.22,
     mouthState: beat.speaking && Math.sin(t * 14) > -0.05 ? "talk" : "smile",
     eyebrowMood: id === "survival-thriller" || id === "meme-story" ? "focused" : "raised",
-    rightTarget: targets.kaiHandTarget,
-    leftTarget: { x: kaiX - 24, y: floorY - 125 },
+    rightTarget: { x: targets.kaiHandTarget.x, y: targets.kaiHandTarget.y + kaiSwing },
+    leftTarget: { x: kaiX - 34, y: floorY - 102 + Math.cos(t * 2.2) * 7 },
   });
 
   if (beat.actors.length > 1) {
@@ -1762,8 +1778,8 @@ export function renderStickmanStoryScene(
       blink: ((t + 1.1) % 3.7) > 3.52,
       mouthState: beat.progress > 0.65 ? "smile" : beat.speaking && Math.cos(t * 12) > 0.2 ? "talk" : "calm",
       eyebrowMood: "raised",
-      leftTarget: targets.miraHandTarget,
-      rightTarget: { x: miraX + 24, y: floorY - 125 },
+      leftTarget: { x: targets.miraHandTarget.x, y: targets.miraHandTarget.y + miraSwing },
+      rightTarget: { x: miraX + 34, y: floorY - 102 + Math.sin(t * 2.2) * 7 },
     });
   }
 

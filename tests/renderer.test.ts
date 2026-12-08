@@ -11,7 +11,7 @@ import {
   sanitizeSvgMarkup,
   type DiagramNodeBox,
 } from "../frontend/lib/renderer/motionVisuals";
-import { resolveStoryBeat, twoBoneIK } from "../frontend/lib/renderer/storyStage";
+import { computeArmElbowBendDir, resolveStoryBeat, twoBoneIK } from "../frontend/lib/renderer/storyStage";
 import { computeCaptionLayout, extractCanvasRgbaBuffer, renderSceneAtTime, type NativePixelCanvasLike } from "../frontend/lib/renderer/templates";
 import {
   DEFAULT_VIDEO_THEME_ID,
@@ -1127,5 +1127,82 @@ describe("Shared Konva Scene Layout, Pagination, and Renderer", () => {
       expect(rgba.length).toBe(1280 * 720 * 4);
       stage.destroy();
     }
+  });
+
+  it("keeps Story Stage IK elbows natural and prevents bridge chasm under compare_tools fulcrum", () => {
+    // Reaching left horizontally (e.g. Mira facing -1): elbow bends downward (midY > rootY)
+    const leftReachBend = computeArmElbowBendDir(-80, 12, false);
+    const leftReach = twoBoneIK(0, 0, -80, 12, 55, 52, leftReachBend);
+    expect(leftReach.midY).toBeGreaterThan(leftReach.rootY);
+
+    // Reaching right horizontally (e.g. Kai facing 1): elbow bends downward (midY > rootY)
+    const rightReachBend = computeArmElbowBendDir(80, 12, true);
+    const rightReach = twoBoneIK(0, 0, 80, 12, 55, 52, rightReachBend);
+    expect(rightReach.midY).toBeGreaterThan(rightReach.rootY);
+
+    // Resting left arm hanging vertically: elbow bows outward to the left (midX < rootX)
+    const leftHangBend = computeArmElbowBendDir(-14, 90, false);
+    const leftHang = twoBoneIK(0, 0, -14, 90, 55, 52, leftHangBend);
+    expect(leftHang.midX).toBeLessThan(leftHang.rootX);
+
+    // Resting right arm hanging vertically: elbow bows outward to the right (midX > rootX)
+    const rightHangBend = computeArmElbowBendDir(14, 90, true);
+    const rightHang = twoBoneIK(0, 0, 14, 90, 55, 52, rightHangBend);
+    expect(rightHang.midX).toBeGreaterThan(rightHang.rootX);
+
+    // Bridge setting paired with compare_tools must still render solid ground (#F3F4F6) below fulcrum
+    const bridgeCompareScene: SceneSpec = {
+      scene_id: "scene-bridge-compare",
+      base_scene_id: "scene-bridge-compare",
+      part_index: 1,
+      part_total: 1,
+      title: "Compare Over Bridge Setting",
+      template: "comparison_grid",
+      note_point_ids: ["np-1"],
+      source_refs: ["src:1"],
+      narration_sentences: ["Git works locally offline, whereas GitHub hosts remotely."],
+      items: [],
+      story: {
+        style_id: "whiteboard",
+        setting: "bridge",
+        cast: [
+          { id: "kai", name: "Kai", role: "builder", pose: "present", x_slot: 0.23, facing: 1 },
+          { id: "mira", name: "Mira", role: "reviewer", pose: "point", x_slot: 0.77, facing: -1 },
+        ],
+        beats: [
+          {
+            cue_index: 0,
+            setting: "bridge",
+            action: "compare_tools",
+            prop: "scale_balance",
+            cause: "Side by side",
+            effect: "Solid ground stays intact",
+            camera: "wide",
+            actors: [
+              { id: "kai", name: "Kai", role: "builder", pose: "present", x_slot: 0.23, facing: 1 },
+              { id: "mira", name: "Mira", role: "reviewer", pose: "point", x_slot: 0.77, facing: -1 },
+            ],
+          },
+        ],
+      },
+    };
+    const stage = new Konva.Stage({ width: 1280, height: 720 });
+    const layer = new Konva.Layer({ id: "scene-layer", listening: false });
+    stage.add(layer);
+    renderSceneAtTime(stage, bridgeCompareScene, 1500, [], {
+      showCaptions: false,
+      theme: "whiteboard",
+      sceneIndex: 0,
+      sceneTotal: 1,
+      sceneDurationMs: 4000,
+    });
+    const canvas = layer.getNativeCanvasElement() as unknown as NativePixelCanvasLike;
+    const rgba = extractCanvasRgbaBuffer(canvas, 1280, 720);
+    // Pixel right under the fulcrum center at x=640, y=600 must be solid floor (#F3F4F6 => 243,244,246), not white chasm (#FFFFFF)
+    const idx = (600 * 1280 + 640) * 4;
+    expect(rgba[idx]).toBeLessThan(250);
+    expect(rgba[idx + 1]).toBeLessThan(250);
+    expect(rgba[idx + 2]).toBeLessThan(250);
+    stage.destroy();
   });
 });
