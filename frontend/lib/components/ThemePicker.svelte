@@ -86,7 +86,7 @@
   {#if open}
     <div class="popover" role="listbox" aria-label={label}>
       {#if explainerOptions.length > 0}
-        <div class="group-heading">Explainer Themes (Slides &amp; Diagrams)</div>
+        <div class="group-heading">LearningEdge · Built-in Explainer Themes ({explainerOptions.length})</div>
         {#each explainerOptions as opt (opt.id)}
           {@const active = opt.id === selected.id}
           <button
@@ -122,7 +122,9 @@
       {/if}
 
       {#if storyOptions.length > 0}
-        <div class="group-heading story-heading">Stickman Story Mode (B1–B9 · Full-Frame Story)</div>
+        <div class="group-heading story-heading">
+          Stickman Video Director · kaomei (MIT · B1–B9 Code Engine)
+        </div>
         {#each storyOptions as opt (opt.id)}
           {@const active = opt.id === selected.id}
           <button
@@ -150,7 +152,10 @@
               </span>
             </span>
             <span class="option-meta">
-              <strong>{opt.label}</strong>
+              <strong>
+                {#if opt.repoStyleId}<span class="repo-id-badge">{opt.repoStyleId}</span>{/if}
+                {opt.label}
+              </strong>
               <small>{opt.tagline}</small>
             </span>
             {#if active}
@@ -311,7 +316,8 @@
     justify-content: space-between;
   }
 
-  .story-badge {
+  .story-badge,
+  .repo-id-badge {
     font-size: 9.5px;
     font-weight: 700;
     letter-spacing: 0.04em;
@@ -321,6 +327,11 @@
     background: rgba(56, 189, 248, 0.16);
     color: var(--accent, #38bdf8);
     line-height: 1.3;
+  }
+
+  .repo-id-badge {
+    margin-right: 4px;
+    font-size: 9px;
   }
 
   .group-heading {

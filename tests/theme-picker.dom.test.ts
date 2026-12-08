@@ -73,6 +73,13 @@ describe("DOM Integration: ThemePicker Persistence & Knowledge Graph Deselect", 
       expect(await trigger.innerText()).toContain("Paper");
 
       await trigger.click();
+      const listbox = page.locator('[role="listbox"]');
+      const listboxText = await listbox.innerText();
+      expect(listboxText.toLowerCase()).toContain("learningedge · built-in explainer themes (7)");
+      expect(listboxText.toLowerCase()).toContain("stickman video director · kaomei (mit · b1–b9 code engine)");
+      expect(listboxText).toContain("Greek Mythology");
+      expect(await page.locator('[role="listbox"] img').count()).toBe(0);
+
       const options = page.locator('[role="listbox"] [role="option"]');
       expect(await options.count()).toBe(16);
 

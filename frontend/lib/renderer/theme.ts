@@ -1115,23 +1115,46 @@ export const THEME_ALIASES: Record<string, string> = {
   b9: "whiteboard",
 };
 
-const THEME_LABELS: Record<string, { label: string; tagline: string }> = {
-  paper: { label: "Paper", tagline: "Warm stock · Serif · No glow" },
-  midnight: { label: "Midnight", tagline: "Dark slate · Grotesk · Glow" },
-  blueprint: { label: "Blueprint", tagline: "Tech grid · Condensed + Mono" },
-  chalk: { label: "Chalkboard", tagline: "Green slate · Humanist · No glow" },
-  ember: { label: "Ember", tagline: "Warm dark · Serif · Soft aura" },
-  forest: { label: "Forest", tagline: "Deep emerald · Serif · Organic" },
-  brutalist: { label: "Brutalist", tagline: "Flat cream · Poster + Mono · Crisp" },
-  "minimal-line": { label: "Minimal Line", tagline: "B1 paper grid · Ink & primary accents" },
-  "colorful-sketch": { label: "Colorful Sketch", tagline: "B2 matte buff · Warm terracotta & sage" },
-  "retro-tv": { label: "Retro TV", tagline: "B3 CRT scanlines · Phosphor & mono" },
-  "survival-thriller": { label: "Thriller", tagline: "B4 chiaroscuro slate · High-alert red" },
-  "avatar-explainer": { label: "Avatar Stage", tagline: "B5 warm cream · Bold crimson & teal" },
-  "meme-story": { label: "Meme Story", tagline: "B6 comic buff · Bold ink & hard shadow" },
-  "pixel-theater": { label: "Pixel Theater", tagline: "B7 arcade grid · Bitmap mono & teal" },
-  "greek-myth": { label: "Greek Myth", tagline: "B8 parchment serif · Attic terracotta" },
-  whiteboard: { label: "Whiteboard", tagline: "B9 dry-erase board · Clean marker ink" },
+interface ThemeLabelMeta {
+  label: string;
+  tagline: string;
+  sourceName?: string;
+  creator?: string;
+  repoUrl?: string;
+  license?: string;
+  repoStyleId?: string;
+}
+
+const STICKMAN_SOURCE = {
+  sourceName: "Stickman Video Director",
+  creator: "kaomei",
+  repoUrl: "https://github.com/kaomei/stickman-video-director",
+  license: "MIT License",
+} as const;
+
+const BUILTIN_SOURCE = {
+  sourceName: "LearningEdge",
+  creator: "LearningEdge",
+  license: "MIT License",
+} as const;
+
+const THEME_LABELS: Record<string, ThemeLabelMeta> = {
+  paper: { ...BUILTIN_SOURCE, label: "Paper", tagline: "Warm stock · Serif · No glow" },
+  midnight: { ...BUILTIN_SOURCE, label: "Midnight", tagline: "Dark slate · Grotesk · Glow" },
+  blueprint: { ...BUILTIN_SOURCE, label: "Blueprint", tagline: "Tech grid · Condensed + Mono" },
+  chalk: { ...BUILTIN_SOURCE, label: "Chalkboard", tagline: "Green slate · Humanist · No glow" },
+  ember: { ...BUILTIN_SOURCE, label: "Ember", tagline: "Warm dark · Serif · Soft aura" },
+  forest: { ...BUILTIN_SOURCE, label: "Forest", tagline: "Deep emerald · Serif · Organic" },
+  brutalist: { ...BUILTIN_SOURCE, label: "Brutalist", tagline: "Flat cream · Poster + Mono · Crisp" },
+  "minimal-line": { ...STICKMAN_SOURCE, repoStyleId: "B1", label: "Minimal Line Art", tagline: "Near-white ink lines & key accents" },
+  "colorful-sketch": { ...STICKMAN_SOURCE, repoStyleId: "B2", label: "Colorful Hand-Drawn", tagline: "Everyday warm scenes & fine ink" },
+  "retro-tv": { ...STICKMAN_SOURCE, repoStyleId: "B3", label: "Retro TV", tagline: "Dark phosphor screen & scanlines" },
+  "survival-thriller": { ...STICKMAN_SOURCE, repoStyleId: "B4", label: "Survival Thriller", tagline: "Stark light, dramatic shadows & gloves" },
+  "avatar-explainer": { ...STICKMAN_SOURCE, repoStyleId: "B5", label: "Avatar Explainer", tagline: "Recurring cast & bold visual props" },
+  "meme-story": { ...STICKMAN_SOURCE, repoStyleId: "B6", label: "Meme Story Animation", tagline: "Expressive faces & comic pacing" },
+  "pixel-theater": { ...STICKMAN_SOURCE, repoStyleId: "B7", label: "Pixel Theater", tagline: "320×180 retro pixel stage" },
+  "greek-myth": { ...STICKMAN_SOURCE, repoStyleId: "B8", label: "Greek Mythology", tagline: "Mythic temple world & golden accents" },
+  whiteboard: { ...STICKMAN_SOURCE, repoStyleId: "B9", label: "Whiteboard Animation", tagline: "Fine marker strokes & drag motion" },
 };
 
 const REGISTERED_THEMES = new Map<
@@ -1408,6 +1431,11 @@ export interface VideoThemeOption {
   tagline: string;
   mode: ThemeMode;
   category: ThemeRenderStyle;
+  sourceName: string;
+  creator: string;
+  repoUrl?: string;
+  license: string;
+  repoStyleId?: string;
   bgPreview: string;
   surfacePreview: string;
   accentPreview: string;
@@ -1440,7 +1468,8 @@ function buildThemeOption(
   id: string,
   t: VideoThemeTokens,
   label: string,
-  tagline: string
+  tagline: string,
+  meta?: Partial<ThemeLabelMeta>
 ): VideoThemeOption {
   return {
     id,
@@ -1448,6 +1477,11 @@ function buildThemeOption(
     tagline,
     mode: t.mode,
     category: t.renderStyle ?? "explainer",
+    sourceName: meta?.sourceName ?? "Custom Theme",
+    creator: meta?.creator ?? "User",
+    repoUrl: meta?.repoUrl,
+    license: meta?.license ?? "Custom",
+    repoStyleId: meta?.repoStyleId,
     bgPreview: t.color.bg0,
     surfacePreview: t.color.panel,
     accentPreview: pal(t.header.kicker, t.color),
@@ -1466,7 +1500,8 @@ export function getVideoThemeOptions(): VideoThemeOption[] {
     const reg = REGISTERED_THEMES.get(id);
     const tokens = reg ? reg.tokens : THEME_PRESETS[id];
     const meta = reg ?? THEME_LABELS[id];
-    options.push(buildThemeOption(id, tokens, meta.label, meta.tagline));
+    const extraMeta = THEME_LABELS[id];
+    options.push(buildThemeOption(id, tokens, meta.label, meta.tagline, extraMeta));
   }
   for (const [id, reg] of REGISTERED_THEMES.entries()) {
     if (seen.has(id)) continue;
