@@ -4,7 +4,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { auditSceneLayout, computeSceneLayout, paginateScene, paginateScenes } from "../frontend/lib/renderer/layout";
-import { routeDiagramEdge, sanitizeSvgMarkup, type DiagramNodeBox } from "../frontend/lib/renderer/motionVisuals";
+import {
+  adaptSvgForPalette,
+  placeDiagramEdgeLabels,
+  routeDiagramEdge,
+  sanitizeSvgMarkup,
+  type DiagramNodeBox,
+} from "../frontend/lib/renderer/motionVisuals";
+import { resolveStoryBeat, twoBoneIK } from "../frontend/lib/renderer/storyStage";
 import { computeCaptionLayout, extractCanvasRgbaBuffer, renderSceneAtTime, type NativePixelCanvasLike } from "../frontend/lib/renderer/templates";
 import {
   DEFAULT_VIDEO_THEME_ID,
@@ -21,7 +28,7 @@ import {
   VIDEO_THEMES,
   withAlpha,
 } from "../frontend/lib/renderer/theme";
-import { resolvePalette } from "../frontend/lib/renderer/visualKit";
+import { measureChipLabel, resolvePalette } from "../frontend/lib/renderer/visualKit";
 import type { SceneSpec, SentenceCue } from "../frontend/lib/renderer/types";
 
 const denseFixturePath = path.resolve(
@@ -546,7 +553,7 @@ describe("Shared Konva Scene Layout, Pagination, and Renderer", () => {
     expect(normalizeVideoThemeId("blueprint")).toBe("blueprint");
     expect(normalizeVideoThemeId("forest")).toBe("forest");
 
-    expect(VIDEO_THEME_OPTIONS).toHaveLength(7);
+    expect(VIDEO_THEME_OPTIONS).toHaveLength(16);
     expect(THEME_PRESETS.paper.glow).toBe(0);
     expect(THEME_PRESETS.paper.surface.chip).toBe("solid");
     expect(THEME_PRESETS.chalk.glow).toBe(0);
@@ -693,8 +700,9 @@ describe("Shared Konva Scene Layout, Pagination, and Renderer", () => {
       const buf = Buffer.from(extractCanvasRgbaBuffer(canvasEl, THEME.width, THEME.height));
       renderedFrames.set(opt.id, buf);
 
-      // Verify corner pixels match light stock on light themes (zero navy corner leak)
-      if (VIDEO_THEMES[opt.id as keyof typeof VIDEO_THEMES].mode === "light") {
+      // Verify corner pixels match light stock on light explainer themes (story themes render full-bleed scenic stages)
+      const resolvedOpt = resolveThemeTokens(opt.id);
+      if (resolvedOpt.tokens.mode === "light" && resolvedOpt.tokens.renderStyle !== "story") {
         const cornerIdx = (12 * THEME.width + 12) * 4;
         const cornerLum = 0.2126 * buf[cornerIdx] + 0.7152 * buf[cornerIdx + 1] + 0.0722 * buf[cornerIdx + 2];
         expect(cornerLum).toBeGreaterThan(200);
@@ -886,5 +894,238 @@ describe("Shared Konva Scene Layout, Pagination, and Renderer", () => {
 
     const oversizedCapBuf = renderFrame("paper", 84);
     expect(Buffer.compare(oversizedCapBuf, paperBuf)).not.toBe(0);
+  });
+
+  it("places dense 6-node diagram edge labels with zero overlaps and wraps long chip captions without squishing", () => {
+    const stageBox = { x: 52, y: 120, width: 670, height: 440 };
+    const cols = 3;
+    const cellW = (stageBox.width - 40) / cols;
+    const cellH = (stageBox.height - 96) / 2;
+    const nodeW = Math.min(184, cellW * 0.64);
+    const nodeH = Math.min(108, cellH * 0.56);
+    const nodeIds = ["proc", "kernel", "ns", "cgroup", "layers", "vol"];
+    const nodeBoxes: DiagramNodeBox[] = nodeIds.map((id, idx) => {
+      const row = Math.floor(idx / cols);
+      const col = idx % cols;
+      return {
+        id,
+        x: stageBox.x + 20 + cellW * (col + 0.5),
+        y: stageBox.y + 52 + cellH * (row + 0.5),
+        w: nodeW,
+        h: nodeH,
+        row,
+        col,
+      };
+    });
+    const byId = new Map(nodeBoxes.map((n) => [n.id, n]));
+    const edgeSpecs = [
+      { from: "proc", to: "kernel", label: "Shared kernel" },
+      { from: "kernel", to: "ns", label: "Scopes visibility" },
+      { from: "proc", to: "ns", label: "Private system view" },
+      { from: "kernel", to: "cgroup", label: "Resource limits" },
+      { from: "proc", to: "layers", label: "Packaged app" },
+      { from: "layers", to: "vol", label: "Persist writes" },
+    ];
+    const inputs = edgeSpecs.map((e, idx) => {
+      const routed = routeDiagramEdge(byId.get(e.from)!, byId.get(e.to)!, nodeBoxes, stageBox, idx);
+      return {
+        label: e.label,
+        points: routed.points,
+        defaultAnchor: routed.labelPos,
+        color: "#2563eb",
+        alpha: 1,
+      };
+    });
+
+    const canvas = Konva.Util.createCanvasElement();
+    canvas.width = THEME.width;
+    canvas.height = THEME.height;
+    const ctx = canvas.getContext("2d")!;
+
+    const placed = placeDiagramEdgeLabels(inputs, nodeBoxes, stageBox, stageBox.y + stageBox.height - 46, ctx, {
+      bodyFont: THEME.fontFamily,
+    });
+    expect(placed).toHaveLength(6);
+
+    const overlaps = (ax: number, ay: number, aw: number, ah: number, bx: number, by: number, bw: number, bh: number) =>
+      Math.max(0, Math.min(ax + aw, bx + bw) - Math.max(ax, bx)) *
+        Math.max(0, Math.min(ay + ah, by + bh) - Math.max(ay, by)) >
+      0;
+
+    for (let i = 0; i < placed.length; i++) {
+      const a = placed[i];
+      for (const n of nodeBoxes) {
+        expect(
+          overlaps(a.x - a.width / 2, a.y - a.height / 2, a.width, a.height, n.x - n.w / 2, n.y - n.h / 2, n.w, n.h)
+        ).toBe(false);
+      }
+      for (let j = i + 1; j < placed.length; j++) {
+        const b = placed[j];
+        expect(
+          overlaps(
+            a.x - a.width / 2,
+            a.y - a.height / 2,
+            a.width,
+            a.height,
+            b.x - b.width / 2,
+            b.y - b.height / 2,
+            b.width,
+            b.height
+          )
+        ).toBe(false);
+      }
+    }
+
+    const longChip = measureChipLabel(
+      ctx,
+      "The workload determines whether you need a separate kernel, a private app environment, or separate packages.",
+      18,
+      THEME.fontFamily,
+      560
+    );
+    expect(longChip.width).toBeLessThanOrEqual(560);
+    expect(longChip.lines.length).toBeGreaterThanOrEqual(2);
+    expect(longChip.height).toBeGreaterThanOrEqual(50);
+  });
+
+  it("adapts light-colored svg_sketch text and pale strokes for light themes while preserving text inside dark boxes", () => {
+    const rawSvg = `<svg viewBox="0 0 400 280">
+      <rect x="20" y="30" width="150" height="200" rx="10" fill="none" stroke="#38bdf8" stroke-width="2"/>
+      <text x="95" y="55" fill="#f8fafc" font-size="14" text-anchor="middle">Virtual Machine</text>
+      <rect x="40" y="90" width="110" height="44" rx="6" fill="#0c4a6e" stroke="#34d399" stroke-width="2"/>
+      <text x="95" y="116" fill="#f8fafc" font-size="13" text-anchor="middle">Guest Kernel</text>
+      <path d="M180 130 L240 130" stroke="#fbbf24" stroke-width="3"/>
+    </svg>`;
+    const sanitized = sanitizeSvgMarkup(rawSvg)!;
+    const brutalistPal = resolvePalette("brutalist");
+    const adapted = adaptSvgForPalette(sanitized, brutalistPal);
+
+    // Light text on transparent white surface must be darkened; text inside dark #0c4a6e box stays #f8fafc
+    expect(adapted).toMatch(/Virtual Machine/);
+    expect(adapted).not.toMatch(/x="95"\s+y="55"[^>]*fill="#f8fafc"/i);
+    expect(adapted).toMatch(/x="95"\s+y="116"[^>]*fill="#f8fafc"/i);
+    // Pale yellow #fbbf24 stroke on #ffffff surface must darken away from #fbbf24
+    expect(adapted).not.toMatch(/stroke="#fbbf24"/i);
+
+    // B1-B9 aliases resolve without fallback
+    for (const [alias, canonical] of [
+      ["b1", "minimal-line"],
+      ["b2", "colorful-sketch"],
+      ["b3", "retro-tv"],
+      ["b4", "survival-thriller"],
+      ["b5", "avatar-explainer"],
+      ["b6", "meme-story"],
+      ["b7", "pixel-theater"],
+      ["b8", "greek-myth"],
+      ["b9", "whiteboard"],
+    ] as const) {
+      expect(normalizeVideoThemeId(alias)).toBe(canonical);
+      const resolved = resolveThemeTokens(canonical);
+      expect(resolved.fellBack).toBe(false);
+      expect(resolved.tokens.renderStyle).toBe("story");
+    }
+    expect(resolveThemeTokens("paper").tokens.renderStyle ?? "explainer").toBe("explainer");
+    expect(resolveThemeTokens("midnight").tokens.renderStyle ?? "explainer").toBe("explainer");
+
+    const ik = twoBoneIK(0, 0, 400, 0, 42, 40, 1);
+    expect(Math.hypot(ik.endX, ik.endY)).toBeLessThanOrEqual(82);
+  });
+
+  it("resolves recurring cast and animated story beats across Git vs GitHub without slide cards", () => {
+    const gitStoryScene: SceneSpec = {
+      scene_id: "scene-git-story",
+      base_scene_id: "scene-git-story",
+      part_index: 1,
+      part_total: 1,
+      title: "How Git & GitHub Work Together",
+      template: "comparison_grid",
+      note_point_ids: ["np-1"],
+      source_refs: ["src:1"],
+      narration_sentences: [
+        "First, Kai saves local commits offline with Git.",
+        "Next, Kai pushes those revisions up to the GitHub cloud vault.",
+        "Finally, Mira reviews the pull request and merges it safely.",
+      ],
+      items: [],
+      story: {
+        style_id: "greek-myth",
+        setting: "desk",
+        cast: [
+          { id: "kai", name: "Kai", role: "builder", pose: "work", x_slot: 0.24, facing: 1 },
+          { id: "mira", name: "Mira", role: "reviewer", pose: "point", x_slot: 0.76, facing: -1 },
+        ],
+        beats: [
+          {
+            cue_index: 0,
+            setting: "desk",
+            action: "save_local_revision",
+            prop: "commit_ledger",
+            cause: "Kai saves edits offline",
+            effect: "Local history locks v1->v3",
+            camera: "medium",
+            actors: [{ id: "kai", name: "Kai", role: "builder", pose: "work", x_slot: 0.25, facing: 1 }],
+          },
+          {
+            cue_index: 1,
+            setting: "cloud_vault",
+            action: "push_to_cloud",
+            prop: "cloud_vault",
+            cause: "Kai pushes commits up",
+            effect: "Cloud vault mirrors history",
+            camera: "pan_right",
+            actors: [
+              { id: "kai", name: "Kai", role: "builder", pose: "reach", x_slot: 0.22, facing: 1 },
+              { id: "mira", name: "Mira", role: "reviewer", pose: "cheer", x_slot: 0.78, facing: -1 },
+            ],
+          },
+          {
+            cue_index: 2,
+            setting: "agora",
+            action: "review_and_merge",
+            prop: "review_scroll",
+            cause: "Mira inspects proposed diff",
+            effect: "Approved & merged cleanly",
+            camera: "medium",
+            actors: [
+              { id: "kai", name: "Kai", role: "builder", pose: "present", x_slot: 0.23, facing: 1 },
+              { id: "mira", name: "Mira", role: "reviewer", pose: "point", x_slot: 0.77, facing: -1 },
+            ],
+          },
+        ],
+      },
+    };
+    const cues: SentenceCue[] = gitStoryScene.narration_sentences.map((text, idx) => ({
+      sentence_index: idx,
+      text,
+      start_ms: idx * 3000,
+      end_ms: (idx + 1) * 3000 - 150,
+    }));
+
+    const b0 = resolveStoryBeat(gitStoryScene, cues, 1200, 9000, "greek-myth");
+    const b1 = resolveStoryBeat(gitStoryScene, cues, 4500, 9000, "greek-myth");
+    const b2 = resolveStoryBeat(gitStoryScene, cues, 7800, 9000, "greek-myth");
+    expect(b0.action).toBe("save_local_revision");
+    expect(b1.action).toBe("push_to_cloud");
+    expect(b2.action).toBe("review_and_merge");
+    expect(b1.actors.length).toBe(2);
+    expect(b2.actors[0].name).toBe("Kai");
+    expect(b2.actors[1].name).toBe("Mira");
+
+    for (const themeId of ["greek-myth", "whiteboard", "pixel-theater"] as const) {
+      const stage = new Konva.Stage({ width: 1280, height: 720 });
+      const layer = new Konva.Layer({ id: "scene-layer", listening: false });
+      stage.add(layer);
+      renderSceneAtTime(stage, gitStoryScene, 4600, cues, {
+        showCaptions: true,
+        theme: themeId,
+        sceneIndex: 0,
+        sceneTotal: 1,
+        sceneDurationMs: 9000,
+      });
+      const canvas = layer.getNativeCanvasElement() as unknown as NativePixelCanvasLike;
+      const rgba = extractCanvasRgbaBuffer(canvas, 1280, 720);
+      expect(rgba.length).toBe(1280 * 720 * 4);
+      stage.destroy();
+    }
   });
 });

@@ -1,4 +1,5 @@
 // Motion graphics visual kit for Konva & headless Canvas rendering.
+import { wrapTextLines, type TextMeasureContext } from "./layout";
 import {
   isThemeRegistered,
   resolveThemeTokens,
@@ -7,6 +8,7 @@ import {
   type ResolvedVideoTheme,
   type SceneTransitionKind,
   type ThemeColorTokens,
+  type ThemeRenderStyle,
   type VideoBackdropKind,
   type VideoThemeId,
   type VideoThemeOverrides,
@@ -17,6 +19,7 @@ export interface MotionPalette {
   name: string;
   tokens: VideoThemeTokens;
   mode: "light" | "dark";
+  renderStyle: ThemeRenderStyle;
   bgKind: VideoBackdropKind;
   bg0: string;
   bgStart: string;
@@ -96,6 +99,7 @@ function resolvedToPalette(resolved: ResolvedVideoTheme): MotionPalette {
     name: resolved.id,
     tokens: t,
     mode: t.mode,
+    renderStyle: t.renderStyle ?? "explainer",
     bgKind: t.bg.kind,
     bg0: c.bg0,
     bgStart: t.bg.stopA ?? c.bg0,
@@ -152,15 +156,12 @@ function resolvedToPalette(resolved: ResolvedVideoTheme): MotionPalette {
   };
 }
 
-export const MOTION_PALETTES: Record<VideoThemeId, MotionPalette> = {
-  midnight: resolvedToPalette(resolveThemeTokens("midnight")),
-  paper: resolvedToPalette(resolveThemeTokens("paper")),
-  blueprint: resolvedToPalette(resolveThemeTokens("blueprint")),
-  chalk: resolvedToPalette(resolveThemeTokens("chalk")),
-  ember: resolvedToPalette(resolveThemeTokens("ember")),
-  forest: resolvedToPalette(resolveThemeTokens("forest")),
-  brutalist: resolvedToPalette(resolveThemeTokens("brutalist")),
-};
+export const MOTION_PALETTES: Record<VideoThemeId, MotionPalette> = Object.fromEntries(
+  (Object.keys(THEME_PRESETS) as VideoThemeId[]).map((id) => [
+    id,
+    resolvedToPalette(resolveThemeTokens(id)),
+  ]),
+) as Record<VideoThemeId, MotionPalette>;
 
 export function resolvePalette(
   themeName?: string,
@@ -482,6 +483,63 @@ export function drawMotionBackdrop(
   }
 
   if (palette.bgKind === "flat") {
+    drawVignette(ctx, width, height, palette.vignette);
+    return;
+  }
+
+  if (palette.bgKind === "crt") {
+    ctx.save();
+    const glow = ctx.createRadialGradient(
+      width * 0.5,
+      height * 0.45,
+      0,
+      width * 0.5,
+      height * 0.45,
+      Math.max(width, height) * 0.58,
+    );
+    glow.addColorStop(0, "rgba(148, 163, 184, 0.06)");
+    glow.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, width, height);
+
+    ctx.fillStyle = "rgba(0, 0, 0, 0.24)";
+    for (let y = 0; y < height; y += 4) {
+      ctx.fillRect(0, y, width, 2);
+    }
+    ctx.restore();
+    drawGrainOverlay(ctx, width, height, palette.grain, "overlay");
+    drawVignette(ctx, width, height, palette.vignette);
+    return;
+  }
+
+  if (palette.bgKind === "pixel") {
+    const step = Math.max(12, Math.round(palette.gridStep || 16));
+    ctx.save();
+    ctx.strokeStyle = palette.gridLine;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = 0; x <= width; x += step) {
+      const px = Math.floor(x) + 0.5;
+      ctx.moveTo(px, 0);
+      ctx.lineTo(px, height);
+    }
+    for (let y = 0; y <= height; y += step) {
+      const py = Math.floor(y) + 0.5;
+      ctx.moveTo(0, py);
+      ctx.lineTo(width, py);
+    }
+    ctx.stroke();
+
+    // Crisp integer checkerboard pixel accents along corners
+    ctx.fillStyle = withAlpha(palette.accentPrimary, 0.09);
+    for (let col = 1; col < 10; col += 2) {
+      for (let row = 1; row < 6; row += 2) {
+        if ((col + row) % 4 === 0) {
+          ctx.fillRect(col * step, row * step, step, step);
+        }
+      }
+    }
+    ctx.restore();
     drawVignette(ctx, width, height, palette.vignette);
     return;
   }
@@ -1512,6 +1570,94 @@ export function drawCountUp(
   ctx.restore();
 }
 
+export interface ChipMeasurement {
+  width: number;
+  height: number;
+  fontSize: number;
+  lines: string[];
+  lineHeight: number;
+}
+
+export function measureChipLabel(
+  ctx: CanvasRenderingContext2D,
+  label: string,
+  fontSize = 18,
+  fontFamily = '"Segoe UI", system-ui, sans-serif',
+  maxWidth = 520,
+): ChipMeasurement {
+  const cleaned = label.trim();
+  if (!cleaned) {
+    return { width: 0, height: 0, fontSize, lines: [], lineHeight: Math.round(fontSize * 1.24) };
+  }
+  const safeMaxW = Math.max(80, maxWidth);
+  const padX = Math.max(11, Math.round(fontSize * 0.72));
+  const minFont = Math.min(fontSize, Math.max(12, fontSize - 3));
+  const innerWFor = (sz: number) => Math.max(40, safeMaxW - Math.max(11, Math.round(sz * 0.72)) * 2);
+
+  let chosenSize = fontSize;
+  let chosenLines = wrapTextLines(
+    cleaned,
+    innerWFor(fontSize),
+    fontSize,
+    "700",
+    ctx as unknown as TextMeasureContext,
+    fontFamily,
+  );
+
+  if (chosenLines.length > 1) {
+    for (let sz = fontSize - 1; sz >= minFont; sz--) {
+      const candidate = wrapTextLines(
+        cleaned,
+        innerWFor(sz),
+        sz,
+        "700",
+        ctx as unknown as TextMeasureContext,
+        fontFamily,
+      );
+      if (candidate.length === 1) {
+        chosenSize = sz;
+        chosenLines = candidate;
+        break;
+      }
+      if (candidate.length < chosenLines.length || sz === minFont) {
+        chosenSize = sz;
+        chosenLines = candidate;
+        if (candidate.length <= 2) break;
+      }
+    }
+  }
+
+  const maxLines = 2;
+  const activePadX = Math.max(11, Math.round(chosenSize * 0.72));
+  const activeInnerW = Math.max(40, safeMaxW - activePadX * 2);
+  if (chosenLines.length > maxLines) {
+    const kept = chosenLines.slice(0, maxLines);
+    let last = kept[maxLines - 1];
+    ctx.save();
+    ctx.font = `700 ${chosenSize}px ${fontFamily}`;
+    while (last.length > 1 && ctx.measureText(`${last}…`).width > activeInnerW) {
+      last = last.slice(0, -1).trimEnd();
+    }
+    ctx.restore();
+    kept[maxLines - 1] = `${last}…`;
+    chosenLines = kept;
+  }
+
+  ctx.save();
+  ctx.font = `700 ${chosenSize}px ${fontFamily}`;
+  const widestLine = chosenLines.reduce(
+    (maxW, line) => Math.max(maxW, ctx.measureText(line).width),
+    0,
+  );
+  ctx.restore();
+
+  const lineH = Math.round(chosenSize * 1.24);
+  const padY = Math.max(6, Math.round(chosenSize * 0.36));
+  const width = Math.min(safeMaxW, Math.ceil(widestLine + activePadX * 2));
+  const height = Math.max(28, chosenLines.length * lineH + padY * 2);
+  return { width, height, fontSize: chosenSize, lines: chosenLines, lineHeight: lineH };
+}
+
 export function drawChipLabel(
   ctx: CanvasRenderingContext2D,
   label: string,
@@ -1525,14 +1671,17 @@ export function drawChipLabel(
   radius?: number,
   solid = false,
   solidInk = "#ffffff",
+  maxWidth = 520,
 ): number {
   if (alpha <= 0.01 || !label.trim()) return 0;
-  ctx.save();
-  ctx.font = `700 ${fontSize}px ${fontFamily}`;
-  const textW = ctx.measureText(label).width;
-  const w = Math.min(360, textW + 28);
-  const h = Math.max(30, fontSize + 14);
+  const measured = measureChipLabel(ctx, label, fontSize, fontFamily, maxWidth);
+  if (measured.lines.length === 0) return 0;
+
+  const w = measured.width;
+  const h = measured.height;
   const chipRadius = radius === undefined ? h / 2 : Math.min(radius, h / 2);
+
+  ctx.save();
   ctx.globalAlpha = alpha;
   roundedRectPath(ctx, cx - w / 2, cy - h / 2, w, h, chipRadius);
   ctx.fillStyle = solid ? color : bgColor;
@@ -1541,10 +1690,15 @@ export function drawChipLabel(
   ctx.lineWidth = 1.4;
   ctx.stroke();
 
+  ctx.font = `700 ${measured.fontSize}px ${fontFamily}`;
   ctx.fillStyle = solid ? solidInk : color;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(label, cx, cy + 0.5, w - 18);
+  const blockH = measured.lines.length * measured.lineHeight;
+  const firstY = cy - blockH / 2 + measured.lineHeight / 2;
+  measured.lines.forEach((line, idx) => {
+    ctx.fillText(line, cx, firstY + idx * measured.lineHeight);
+  });
   ctx.restore();
   return w;
 }

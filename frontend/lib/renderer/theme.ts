@@ -42,7 +42,8 @@ export const FONT_STACKS = {
 export type FontStackKey = keyof typeof FONT_STACKS;
 
 export type ThemeMode = "dark" | "light";
-export type VideoBackdropKind = "aurora" | "paper" | "blueprint" | "chalk" | "flat";
+export type ThemeRenderStyle = "explainer" | "story";
+export type VideoBackdropKind = "aurora" | "paper" | "blueprint" | "chalk" | "flat" | "crt" | "pixel";
 export type SceneTransitionKind = "fade" | "cut" | "rise" | "push" | "scale" | "wipe";
 
 export interface ThemeColorTokens {
@@ -119,6 +120,7 @@ export interface ThemeProgressTokens {
 
 export interface VideoThemeTokens {
   mode: ThemeMode;
+  renderStyle?: ThemeRenderStyle;
   color: ThemeColorTokens;
   font: ThemeFontTokens;
   surface: ThemeSurfaceTokens;
@@ -147,7 +149,16 @@ export type VideoThemeId =
   | "chalk"
   | "ember"
   | "forest"
-  | "brutalist";
+  | "brutalist"
+  | "minimal-line"
+  | "colorful-sketch"
+  | "retro-tv"
+  | "survival-thriller"
+  | "avatar-explainer"
+  | "meme-story"
+  | "pixel-theater"
+  | "greek-myth"
+  | "whiteboard";
 
 export const DEFAULT_VIDEO_THEME_ID: VideoThemeId = "paper";
 
@@ -571,6 +582,514 @@ export const THEME_PRESETS: Record<VideoThemeId, VideoThemeTokens> = {
     progress: { track: "rgba(17, 17, 17, 0.14)", from: "red", to: "blue" },
     transition: "cut",
   },
+  /* B1 minimal-line (stickman-video-director MIT): near-white paper + faint 64px grid */
+  "minimal-line": {
+    mode: "light",
+    renderStyle: "story",
+    color: {
+      bg0: "#fdfdfc",
+      panel: "#ffffff",
+      line: "#141413",
+      ink: "#141413",
+      dim: "#3f3f46",
+      faint: "#52525b",
+      cyan: "#0e7490",
+      teal: "#0f766e",
+      amber: "#92400e",
+      magenta: "#9d174d",
+      green: "#15803d",
+      red: "#b91c1c",
+      blue: "#1d4ed8",
+      violet: "#5b21b6",
+    },
+    font: {
+      display: "humanist",
+      body: "grotesk",
+      mono: "mono",
+      displayWeight: 700,
+      bodyWeight: 500,
+      kickerWeight: 700,
+    },
+    surface: {
+      fill: "#ffffff",
+      fillAlt: "#f4f4f2",
+      radius: 0.4,
+      stroke: 1.4,
+      activeStroke: 2.0,
+      nodeCore: "#ffffff",
+      chip: "solid",
+      chipInk: "#fdfdfc",
+    },
+    glow: 0,
+    bg: {
+      kind: "blueprint",
+      grid: "rgba(76, 90, 105, 0.055)",
+      gridStep: 64,
+      vignette: 0,
+    },
+    header: { kicker: "red", rule: "blue", glow: 0 },
+    caption: {
+      fill: "#141413",
+      stroke: "#141413",
+      ink: "#fdfdfc",
+      weight: 700,
+      radius: 4,
+      size: 54,
+    },
+    progress: { track: "rgba(20, 20, 19, 0.12)", from: "red", to: "blue" },
+    transition: "fade",
+  },
+  /* B2 colorful-sketch (stickman-video-director MIT): matte warm paper + muted earth accents */
+  "colorful-sketch": {
+    mode: "light",
+    renderStyle: "story",
+    color: {
+      bg0: "#efe9dc",
+      panel: "#faf6ee",
+      line: "#2b2622",
+      ink: "#2b2622",
+      dim: "#4a423b",
+      faint: "#5e554c",
+      cyan: "#2e5d7a",
+      teal: "#2d6a62",
+      amber: "#9a5d1f",
+      magenta: "#8c3b5c",
+      green: "#3e6b48",
+      red: "#b4432c",
+      blue: "#2e5d7a",
+      violet: "#5b4875",
+    },
+    font: {
+      display: "serif",
+      body: "humanist",
+      mono: "mono",
+      displayWeight: 700,
+      bodyWeight: 500,
+      kickerWeight: 700,
+    },
+    surface: {
+      fill: "#faf6ee",
+      fillAlt: "#f3ecdf",
+      radius: 0.7,
+      stroke: 1.6,
+      activeStroke: 2.2,
+      nodeCore: "#faf6ee",
+      chip: "tinted",
+      chipInk: "#2b2622",
+    },
+    glow: 0,
+    bg: {
+      kind: "paper",
+      rules: "rgba(43, 38, 34, 0.04)",
+      grain: 0.025,
+      vignette: 0.05,
+    },
+    header: { kicker: "red", rule: "green", glow: 0 },
+    caption: {
+      fill: "#faf6ee",
+      stroke: "#2b2622",
+      ink: "#2b2622",
+      weight: 700,
+      radius: 10,
+      size: 54,
+    },
+    progress: { track: "rgba(43, 38, 34, 0.14)", from: "red", to: "green" },
+    transition: "rise",
+  },
+  /* B3 retro-tv (stickman-video-director MIT): dark CRT scanlines + monochrome/phosphor signal */
+  "retro-tv": {
+    mode: "dark",
+    renderStyle: "story",
+    color: {
+      bg0: "#0b0e12",
+      panel: "#12171e",
+      line: "#526071",
+      ink: "#eef2f6",
+      dim: "#cbd5e1",
+      faint: "#94a3b8",
+      cyan: "#7dd3fc",
+      teal: "#5eead4",
+      amber: "#fbbf24",
+      magenta: "#f472b6",
+      green: "#4ade80",
+      red: "#f87171",
+      blue: "#93c5fd",
+      violet: "#c4b5fd",
+    },
+    font: {
+      display: "display",
+      body: "mono",
+      mono: "mono",
+      displayWeight: 700,
+      bodyWeight: 500,
+      kickerWeight: 700,
+    },
+    surface: {
+      fill: "#12171e",
+      fillAlt: "#1a222c",
+      radius: 0.5,
+      stroke: 1.4,
+      activeStroke: 2.0,
+      nodeCore: "#eef2f6",
+      chip: "tinted",
+      chipInk: "#0b0e12",
+    },
+    glow: 0.45,
+    bg: {
+      kind: "crt",
+      grain: 0.02,
+      vignette: 0.34,
+    },
+    header: { kicker: "cyan", rule: "amber", glow: 0.25 },
+    caption: {
+      fill: "rgba(11, 14, 18, 0.94)",
+      stroke: "#526071",
+      ink: "#eef2f6",
+      weight: 700,
+      radius: 6,
+      size: 54,
+    },
+    progress: { track: "rgba(148, 163, 184, 0.16)", from: "cyan", to: "amber" },
+    transition: "cut",
+  },
+  /* B4 survival-thriller (stickman-video-director MIT): stark chiaroscuro slate + warning accents */
+  "survival-thriller": {
+    mode: "dark",
+    renderStyle: "story",
+    color: {
+      bg0: "#0e1117",
+      panel: "#171c26",
+      line: "#475569",
+      ink: "#f4f1ea",
+      dim: "#d6d3cb",
+      faint: "#9ca3af",
+      cyan: "#f87171",
+      teal: "#fb923c",
+      amber: "#fbbf24",
+      magenta: "#f472b6",
+      green: "#4ade80",
+      red: "#f87171",
+      blue: "#93c5fd",
+      violet: "#c4b5fd",
+    },
+    font: {
+      display: "poster",
+      body: "grotesk",
+      mono: "mono",
+      displayWeight: 800,
+      bodyWeight: 500,
+      kickerWeight: 700,
+    },
+    surface: {
+      fill: "#171c26",
+      fillAlt: "#222938",
+      radius: 0.35,
+      stroke: 1.6,
+      activeStroke: 2.4,
+      nodeCore: "#f4f1ea",
+      chip: "tinted",
+      chipInk: "#0e1117",
+    },
+    glow: 0.25,
+    bg: {
+      kind: "flat",
+      vignette: 0.42,
+    },
+    header: { kicker: "red", rule: "amber", glow: 0.15 },
+    caption: {
+      fill: "rgba(14, 17, 23, 0.94)",
+      stroke: "#f87171",
+      ink: "#f4f1ea",
+      weight: 700,
+      radius: 4,
+      size: 54,
+    },
+    progress: { track: "rgba(248, 113, 113, 0.18)", from: "red", to: "amber" },
+    transition: "push",
+  },
+  /* B5 avatar-explainer (stickman-video-director MIT): warm editorial cream + crimson & teal */
+  "avatar-explainer": {
+    mode: "light",
+    renderStyle: "story",
+    color: {
+      bg0: "#fbf7ee",
+      panel: "#ffffff",
+      line: "#171615",
+      ink: "#171615",
+      dim: "#3f3b37",
+      faint: "#5c564f",
+      cyan: "#0f766e",
+      teal: "#0d9488",
+      amber: "#92400e",
+      magenta: "#9d174d",
+      green: "#15803d",
+      red: "#b91c1c",
+      blue: "#0f766e",
+      violet: "#5b21b6",
+    },
+    font: {
+      display: "display",
+      body: "grotesk",
+      mono: "mono",
+      displayWeight: 800,
+      bodyWeight: 500,
+      kickerWeight: 700,
+    },
+    surface: {
+      fill: "#ffffff",
+      fillAlt: "#f6efe0",
+      radius: 0.6,
+      stroke: 1.6,
+      activeStroke: 2.4,
+      nodeCore: "#ffffff",
+      chip: "solid",
+      chipInk: "#fbf7ee",
+    },
+    glow: 0,
+    bg: {
+      kind: "paper",
+      rules: "rgba(23, 22, 21, 0.035)",
+      grain: 0.02,
+      vignette: 0.04,
+    },
+    header: { kicker: "red", rule: "teal", glow: 0 },
+    caption: {
+      fill: "#171615",
+      stroke: "#171615",
+      ink: "#fbf7ee",
+      weight: 700,
+      radius: 6,
+      size: 54,
+    },
+    progress: { track: "rgba(23, 22, 21, 0.12)", from: "red", to: "teal" },
+    transition: "wipe",
+  },
+  /* B6 meme-story (stickman-video-director MIT): comic buff + punchy ink + hard shadow */
+  "meme-story": {
+    mode: "light",
+    renderStyle: "story",
+    color: {
+      bg0: "#fff8dc",
+      panel: "#ffffff",
+      line: "#171319",
+      ink: "#171319",
+      dim: "#3b3240",
+      faint: "#574c5e",
+      cyan: "#0369a1",
+      teal: "#0f766e",
+      amber: "#9a3412",
+      magenta: "#a21caf",
+      green: "#15803d",
+      red: "#c81e1e",
+      blue: "#1d4ed8",
+      violet: "#6d28d9",
+    },
+    font: {
+      display: "poster",
+      body: "grotesk",
+      mono: "mono",
+      displayWeight: 800,
+      bodyWeight: 600,
+      kickerWeight: 700,
+    },
+    surface: {
+      fill: "#ffffff",
+      fillAlt: "#fef3c7",
+      radius: 0.35,
+      stroke: 2.4,
+      activeStroke: 3.2,
+      nodeCore: "#171319",
+      chip: "solid",
+      chipInk: "#ffffff",
+      hardShadow: true,
+    },
+    glow: 0,
+    bg: {
+      kind: "flat",
+      vignette: 0.03,
+    },
+    header: { kicker: "red", rule: "line", glow: 0 },
+    caption: {
+      fill: "#171319",
+      stroke: "#171319",
+      ink: "#fff8dc",
+      weight: 700,
+      radius: 6,
+      size: 54,
+    },
+    progress: { track: "rgba(23, 19, 25, 0.14)", from: "red", to: "blue" },
+    transition: "cut",
+  },
+  /* B7 pixel-theater (stickman-video-director MIT): integer pixel grid + cream/teal bitmap type */
+  "pixel-theater": {
+    mode: "dark",
+    renderStyle: "story",
+    color: {
+      bg0: "#080e1c",
+      panel: "#111a2e",
+      line: "#475569",
+      ink: "#fff0cc",
+      dim: "#cbd5e1",
+      faint: "#94a3b8",
+      cyan: "#71c4c0",
+      teal: "#71c4c0",
+      amber: "#fbbf24",
+      magenta: "#f472b6",
+      green: "#4ade80",
+      red: "#fb7185",
+      blue: "#7dd3fc",
+      violet: "#a78bfa",
+    },
+    font: {
+      display: "mono",
+      body: "mono",
+      mono: "mono",
+      displayWeight: 700,
+      bodyWeight: 500,
+      kickerWeight: 700,
+    },
+    surface: {
+      fill: "#111a2e",
+      fillAlt: "#18243e",
+      radius: 0,
+      stroke: 2.0,
+      activeStroke: 2.6,
+      nodeCore: "#fff0cc",
+      chip: "tinted",
+      chipInk: "#080e1c",
+      hardShadow: true,
+    },
+    glow: 0,
+    bg: {
+      kind: "pixel",
+      grid: "rgba(113, 196, 192, 0.08)",
+      gridStep: 16,
+      vignette: 0.2,
+    },
+    header: { kicker: "cyan", rule: "teal", glow: 0 },
+    caption: {
+      fill: "#0c1324",
+      stroke: "#71c4c0",
+      ink: "#fff0cc",
+      weight: 700,
+      radius: 0,
+      size: 54,
+    },
+    progress: { track: "rgba(113, 196, 192, 0.16)", from: "cyan", to: "amber" },
+    transition: "cut",
+  },
+  /* B8 greek-myth (stickman-video-director MIT): Attic terracotta + classical parchment serif */
+  "greek-myth": {
+    mode: "light",
+    renderStyle: "story",
+    color: {
+      bg0: "#f6eedb",
+      panel: "#fffcf4",
+      line: "#6d5235",
+      ink: "#2a1e14",
+      dim: "#4e3a28",
+      faint: "#69513c",
+      cyan: "#1e4d7b",
+      teal: "#1d5e58",
+      amber: "#85560e",
+      magenta: "#88294b",
+      green: "#3c6230",
+      red: "#a3331e",
+      blue: "#1e4d7b",
+      violet: "#54386e",
+    },
+    font: {
+      display: "serif",
+      body: "serif",
+      mono: "mono",
+      displayWeight: 700,
+      bodyWeight: 500,
+      kickerWeight: 700,
+    },
+    surface: {
+      fill: "#fffcf4",
+      fillAlt: "#f9f1de",
+      radius: 0.5,
+      stroke: 1.5,
+      activeStroke: 2.1,
+      nodeCore: "#fffcf4",
+      chip: "solid",
+      chipInk: "#fffdf8",
+    },
+    glow: 0,
+    bg: {
+      kind: "paper",
+      rules: "rgba(109, 82, 53, 0.045)",
+      grain: 0.03,
+      vignette: 0.08,
+    },
+    header: { kicker: "red", rule: "amber", glow: 0 },
+    caption: {
+      fill: "#2a1e14",
+      stroke: "#85560e",
+      ink: "#f6eedb",
+      weight: 700,
+      radius: 6,
+      size: 54,
+    },
+    progress: { track: "rgba(109, 82, 53, 0.14)", from: "red", to: "amber" },
+    transition: "fade",
+  },
+  /* B9 whiteboard (stickman-video-director MIT): dry-erase board + crisp marker ink */
+  whiteboard: {
+    mode: "light",
+    renderStyle: "story",
+    color: {
+      bg0: "#ffffff",
+      panel: "#f8fafc",
+      line: "#1f2937",
+      ink: "#111827",
+      dim: "#374151",
+      faint: "#4b5563",
+      cyan: "#0369a1",
+      teal: "#0f766e",
+      amber: "#92400e",
+      magenta: "#9d174d",
+      green: "#15803d",
+      red: "#b91c1c",
+      blue: "#1d4ed8",
+      violet: "#5b21b6",
+    },
+    font: {
+      display: "humanist",
+      body: "humanist",
+      mono: "mono",
+      displayWeight: 700,
+      bodyWeight: 500,
+      kickerWeight: 700,
+    },
+    surface: {
+      fill: "#f8fafc",
+      fillAlt: "#eff6ff",
+      radius: 0.45,
+      stroke: 1.8,
+      activeStroke: 2.4,
+      nodeCore: "#ffffff",
+      chip: "solid",
+      chipInk: "#ffffff",
+    },
+    glow: 0,
+    bg: {
+      kind: "flat",
+      vignette: 0.02,
+    },
+    header: { kicker: "red", rule: "blue", glow: 0 },
+    caption: {
+      fill: "#111827",
+      stroke: "#111827",
+      ink: "#ffffff",
+      weight: 700,
+      radius: 6,
+      size: 54,
+    },
+    progress: { track: "rgba(17, 24, 39, 0.12)", from: "red", to: "blue" },
+    transition: "wipe",
+  },
 };
 
 export const THEME_ALIASES: Record<string, string> = {
@@ -579,6 +1098,21 @@ export const THEME_ALIASES: Record<string, string> = {
   light: "paper",
   chalkboard: "chalk",
   "warm-print": "ember",
+  b1: "minimal-line",
+  "line-art": "minimal-line",
+  b2: "colorful-sketch",
+  b3: "retro-tv",
+  crt: "retro-tv",
+  b4: "survival-thriller",
+  thriller: "survival-thriller",
+  b5: "avatar-explainer",
+  b6: "meme-story",
+  comic: "meme-story",
+  b7: "pixel-theater",
+  pixel: "pixel-theater",
+  b8: "greek-myth",
+  mythology: "greek-myth",
+  b9: "whiteboard",
 };
 
 const THEME_LABELS: Record<string, { label: string; tagline: string }> = {
@@ -589,6 +1123,15 @@ const THEME_LABELS: Record<string, { label: string; tagline: string }> = {
   ember: { label: "Ember", tagline: "Warm dark · Serif · Soft aura" },
   forest: { label: "Forest", tagline: "Deep emerald · Serif · Organic" },
   brutalist: { label: "Brutalist", tagline: "Flat cream · Poster + Mono · Crisp" },
+  "minimal-line": { label: "Minimal Line", tagline: "B1 paper grid · Ink & primary accents" },
+  "colorful-sketch": { label: "Colorful Sketch", tagline: "B2 matte buff · Warm terracotta & sage" },
+  "retro-tv": { label: "Retro TV", tagline: "B3 CRT scanlines · Phosphor & mono" },
+  "survival-thriller": { label: "Thriller", tagline: "B4 chiaroscuro slate · High-alert red" },
+  "avatar-explainer": { label: "Avatar Stage", tagline: "B5 warm cream · Bold crimson & teal" },
+  "meme-story": { label: "Meme Story", tagline: "B6 comic buff · Bold ink & hard shadow" },
+  "pixel-theater": { label: "Pixel Theater", tagline: "B7 arcade grid · Bitmap mono & teal" },
+  "greek-myth": { label: "Greek Myth", tagline: "B8 parchment serif · Attic terracotta" },
+  whiteboard: { label: "Whiteboard", tagline: "B9 dry-erase board · Clean marker ink" },
 };
 
 const REGISTERED_THEMES = new Map<
@@ -864,6 +1407,7 @@ export interface VideoThemeOption {
   label: string;
   tagline: string;
   mode: ThemeMode;
+  category: ThemeRenderStyle;
   bgPreview: string;
   surfacePreview: string;
   accentPreview: string;
@@ -881,6 +1425,15 @@ const OPTION_ORDER: VideoThemeId[] = [
   "ember",
   "forest",
   "brutalist",
+  "minimal-line",
+  "colorful-sketch",
+  "retro-tv",
+  "survival-thriller",
+  "avatar-explainer",
+  "meme-story",
+  "pixel-theater",
+  "greek-myth",
+  "whiteboard",
 ];
 
 function buildThemeOption(
@@ -894,6 +1447,7 @@ function buildThemeOption(
     label,
     tagline,
     mode: t.mode,
+    category: t.renderStyle ?? "explainer",
     bgPreview: t.color.bg0,
     surfacePreview: t.color.panel,
     accentPreview: pal(t.header.kicker, t.color),
@@ -1036,15 +1590,9 @@ function toLegacyVideoTheme(id: VideoThemeId): VideoTheme {
   };
 }
 
-export const VIDEO_THEMES: Record<VideoThemeId, VideoTheme> = {
-  midnight: toLegacyVideoTheme("midnight"),
-  paper: toLegacyVideoTheme("paper"),
-  blueprint: toLegacyVideoTheme("blueprint"),
-  chalk: toLegacyVideoTheme("chalk"),
-  ember: toLegacyVideoTheme("ember"),
-  forest: toLegacyVideoTheme("forest"),
-  brutalist: toLegacyVideoTheme("brutalist"),
-};
+export const VIDEO_THEMES: Record<VideoThemeId, VideoTheme> = Object.fromEntries(
+  (Object.keys(THEME_PRESETS) as VideoThemeId[]).map((id) => [id, toLegacyVideoTheme(id)]),
+) as Record<VideoThemeId, VideoTheme>;
 
 export function normalizeVideoThemeId(raw?: string): string {
   const key = (raw ?? "").trim().toLowerCase();

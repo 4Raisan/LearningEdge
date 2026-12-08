@@ -90,6 +90,34 @@ export type SceneVisual =
       caption?: string | null;
     };
 
+export interface StoryActor {
+  id: string;
+  name: string;
+  role?: string;
+  pose?: string;
+  x_slot?: number | null;
+  facing?: number | null;
+}
+
+export interface StoryBeat {
+  cue_index: number;
+  setting: string;
+  action: string;
+  prop: string;
+  cause: string;
+  effect: string;
+  camera: string;
+  actors?: StoryActor[];
+  plate_image_path?: string | null;
+}
+
+export interface StorySceneMeta {
+  style_id: string;
+  setting: string;
+  cast: StoryActor[];
+  beats: StoryBeat[];
+}
+
 export interface SceneSpec {
   scene_id: string;
   base_scene_id: string;
@@ -105,6 +133,7 @@ export interface SceneSpec {
   visual?: SceneVisual | null;
   visual_layout?: "split" | "hero" | "cards" | string | null;
   footer_note?: string | null;
+  story?: StorySceneMeta | null;
 }
 
 export interface BoundingBox {

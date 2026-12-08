@@ -1,6 +1,7 @@
 import Konva from "konva";
 import { computeSceneLayout, measureTextWidth, wrapTextLines, type LayoutFontPair, type TextMeasureContext } from "./layout";
 import { renderSceneVisual } from "./motionVisuals";
+import { renderStickmanStoryScene } from "./storyStage";
 import {
   THEME,
   type SceneTransitionKind,
@@ -549,6 +550,28 @@ export function renderSceneAtTime(
   }
   shape.sceneFunc((konvaCtx) => {
         const ctx = rawCanvas2d(konvaCtx);
+
+        if (palette.renderStyle === "story") {
+          const rawCaption = showCaptions ? activeCueText(timeMs, cues) : null;
+          const cap = rawCaption
+            ? computeCaptionLayout(
+                rawCaption,
+                width,
+                height,
+                palette,
+                ctx as unknown as TextMeasureContext
+              )
+            : null;
+          renderStickmanStoryScene(ctx, scene, timeMs, cues, palette, {
+            width,
+            height,
+            sceneIndex,
+            sceneTotal,
+            sceneDurationMs,
+            caption: cap,
+          });
+          return;
+        }
 
         // 1. Continuous ambient backdrop + top global progress bar
         drawMotionBackdrop(ctx, width, height, timeMs, palette);

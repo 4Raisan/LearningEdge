@@ -1,4 +1,5 @@
 import Konva from "konva";
+import { wrapTextLines, type TextMeasureContext } from "./layout";
 import type { SceneVisual, SentenceCue, VisualStageBox } from "./types";
 import {
   clamp01,
@@ -19,6 +20,7 @@ import {
   drawWipeText,
   easeOutBack,
   easeOutCubic,
+  measureChipLabel,
   resolveIconName,
   roundedRectPath,
   samplePolylinePoint,
@@ -28,6 +30,330 @@ import {
 } from "./visualKit";
 
 const svgImageCache = new Map<string, { img: HTMLImageElement; width: number; height: number }>();
+
+interface RgbColor {
+  r: number;
+  g: number;
+  b: number;
+  a: number;
+}
+
+function parseSvgColor(raw?: string | null): RgbColor | null {
+  if (!raw) return null;
+  const s = raw.trim().toLowerCase();
+  if (!s || s === "none" || s === "transparent" || s === "inherit" || s === "currentcolor") {
+    return null;
+  }
+  if (s === "white") return { r: 255, g: 255, b: 255, a: 1 };
+  if (s === "black") return { r: 0, g: 0, b: 0, a: 1 };
+  const hex3 = /^#([0-9a-f]{3})$/i.exec(s);
+  if (hex3) {
+    const h = hex3[1];
+    return {
+      r: parseInt(h[0] + h[0], 16),
+      g: parseInt(h[1] + h[1], 16),
+      b: parseInt(h[2] + h[2], 16),
+      a: 1,
+    };
+  }
+  const hex6 = /^#([0-9a-f]{6})$/i.exec(s);
+  if (hex6) {
+    const h = hex6[1];
+    return {
+      r: parseInt(h.slice(0, 2), 16),
+      g: parseInt(h.slice(2, 4), 16),
+      b: parseInt(h.slice(4, 6), 16),
+      a: 1,
+    };
+  }
+  const hex8 = /^#([0-9a-f]{8})$/i.exec(s);
+  if (hex8) {
+    const h = hex8[1];
+    return {
+      r: parseInt(h.slice(0, 2), 16),
+      g: parseInt(h.slice(2, 4), 16),
+      b: parseInt(h.slice(4, 6), 16),
+      a: parseInt(h.slice(6, 8), 16) / 255,
+    };
+  }
+  const rgb = /^rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)$/i.exec(s);
+  if (rgb) {
+    return {
+      r: Math.max(0, Math.min(255, Number(rgb[1]))),
+      g: Math.max(0, Math.min(255, Number(rgb[2]))),
+      b: Math.max(0, Math.min(255, Number(rgb[3]))),
+      a: rgb[4] !== undefined ? Math.max(0, Math.min(1, Number(rgb[4]))) : 1,
+    };
+  }
+  return null;
+}
+
+function rgbToHex({ r, g, b }: RgbColor): string {
+  const toHex = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, "0");
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
+function relativeLuminance(c: RgbColor): number {
+  const lin = [c.r, c.g, c.b].map((v) => {
+    const x = v / 255;
+    return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+}
+
+function contrastRatio(a: RgbColor, b: RgbColor): number {
+  const l1 = relativeLuminance(a);
+  const l2 = relativeLuminance(b);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+function rgbToHsl(c: RgbColor): [number, number, number] {
+  const r = c.r / 255;
+  const g = c.g / 255;
+  const b = c.b / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  if (max === min) return [0, 0, l];
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h = 0;
+  if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+  else if (max === g) h = (b - r) / d + 2;
+  else h = (r - g) / d + 4;
+  return [h / 6, s, l];
+}
+
+function hslToRgb(h: number, s: number, l: number): RgbColor {
+  if (s === 0) {
+    const v = Math.round(l * 255);
+    return { r: v, g: v, b: v, a: 1 };
+  }
+  const hue2rgb = (p: number, q: number, t: number) => {
+    let tt = t;
+    if (tt < 0) tt += 1;
+    if (tt > 1) tt -= 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  return {
+    r: Math.round(hue2rgb(p, q, h + 1 / 3) * 255),
+    g: Math.round(hue2rgb(p, q, h) * 255),
+    b: Math.round(hue2rgb(p, q, h - 1 / 3) * 255),
+    a: 1,
+  };
+}
+
+function ensureColorContrast(
+  fg: RgbColor,
+  bg: RgbColor,
+  minContrast: number,
+  fallbackHex: string,
+): string {
+  if (contrastRatio(fg, bg) >= minContrast) {
+    return rgbToHex(fg);
+  }
+  const [h, s, startL] = rgbToHsl(fg);
+  if (s < 0.16) {
+    return fallbackHex;
+  }
+  const bgLum = relativeLuminance(bg);
+  const goDarker = bgLum > 0.35;
+  let best = fallbackHex;
+  for (let i = 1; i <= 24; i++) {
+    const step = i / 24;
+    const nextL = goDarker
+      ? Math.max(0.08, startL * (1 - step))
+      : Math.min(0.95, startL + (0.95 - startL) * step);
+    const candidate = hslToRgb(h, Math.max(s, 0.35), nextL);
+    best = rgbToHex(candidate);
+    if (contrastRatio(candidate, bg) >= minContrast) {
+      return best;
+    }
+  }
+  return best;
+}
+
+function readAttr(attrs: string, name: string): string | null {
+  const re = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i");
+  const m = re.exec(attrs);
+  return m ? (m[1] ?? m[2] ?? "") : null;
+}
+
+function writeOrReplaceAttr(attrs: string, name: string, value: string): string {
+  const re = new RegExp(`(^|\\s)${name}\\s*=\\s*(?:"[^"]*"|'[^']*')`, "i");
+  if (re.test(attrs)) {
+    return attrs.replace(re, `$1${name}="${value}"`);
+  }
+  return `${attrs} ${name}="${value}"`;
+}
+
+function extractStyleProp(styleStr: string, prop: string): string | null {
+  const re = new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([^;]+)`, "i");
+  const m = re.exec(styleStr);
+  return m ? m[1].trim() : null;
+}
+
+function replaceStyleProp(styleStr: string, prop: string, value: string): string {
+  const re = new RegExp(`((?:^|;)\\s*${prop}\\s*:\\s*)([^;]+)`, "i");
+  if (re.test(styleStr)) {
+    return styleStr.replace(re, `$1${value}`);
+  }
+  const sep = styleStr.trim().endsWith(";") || !styleStr.trim() ? "" : "; ";
+  return `${styleStr}${sep}${prop}: ${value}`;
+}
+
+interface OpaqueSvgShape {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  fill: RgbColor;
+}
+
+/**
+ * Adapts inline `svg_sketch` colors so text and strokes maintain WCAG contrast
+ * against the active theme surface (or enclosing opaque shape fill).
+ */
+export function adaptSvgForPalette(sanitizedSvg: string, palette: MotionPalette): string {
+  const surfaceColor = parseSvgColor(palette.surface) ?? parseSvgColor(palette.bg0) ?? { r: 255, g: 255, b: 255, a: 1 };
+  const fallbackInk =
+    relativeLuminance(surfaceColor) > 0.35
+      ? (parseSvgColor(palette.textPrimary) ? palette.textPrimary : "#111827")
+      : (parseSvgColor(palette.textPrimary) ? palette.textPrimary : "#f8fafc");
+
+  const vbMatch = /viewBox\s*=\s*["'][^"']*?\s+([\d.]+)\s+([\d.]+)\s*["']/i.exec(sanitizedSvg);
+  const vbW = vbMatch ? Number(vbMatch[1]) || 400 : 400;
+  const vbH = vbMatch ? Number(vbMatch[2]) || 280 : 280;
+  const vbArea = vbW * vbH;
+
+  const opaqueShapes: OpaqueSvgShape[] = [];
+  let activeTextAnchor: { x: number; y: number; bg: RgbColor } | null = null;
+
+  const effectiveBgAt = (px: number | null, py: number | null): RgbColor => {
+    if (px === null || py === null) return surfaceColor;
+    for (let i = opaqueShapes.length - 1; i >= 0; i--) {
+      const sh = opaqueShapes[i];
+      if (px >= sh.x1 && px <= sh.x2 && py >= sh.y1 && py <= sh.y2) {
+        return sh.fill;
+      }
+    }
+    return surfaceColor;
+  };
+
+  let styleInjected = false;
+  // Set default font-family only via stylesheet so per-element fill attributes (e.g. light text inside dark nodes)
+  // are never overridden by CSS cascade specificity. Missing text fills are written directly as attributes below.
+  const styleTag = `<style>text, tspan { font-family: ${palette.bodyFont}; }</style>`;
+
+  return sanitizedSvg.replace(/<(\/?)([a-zA-Z0-9:_-]+)([^>]*?)(\/?)>/g, (full, slash: string, rawTag: string, attrs: string, selfClose: string) => {
+    const tag = rawTag.toLowerCase();
+    if (slash === "/") {
+      if (tag === "text") activeTextAnchor = null;
+      return full;
+    }
+
+    if (tag === "svg") {
+      if (styleInjected) return full;
+      styleInjected = true;
+      return `<${rawTag}${attrs}${selfClose}>${styleTag}`;
+    }
+
+    let nextAttrs = attrs;
+    const styleAttr = readAttr(nextAttrs, "style");
+
+    if (tag === "rect" || tag === "circle" || tag === "ellipse") {
+      const rawFill = readAttr(nextAttrs, "fill") ?? (styleAttr ? extractStyleProp(styleAttr, "fill") : null);
+      const parsedFill = parseSvgColor(rawFill);
+      if (parsedFill && parsedFill.a >= 0.65 && contrastRatio(parsedFill, surfaceColor) >= 1.4) {
+        let box: OpaqueSvgShape | null = null;
+        if (tag === "rect") {
+          const x = Number(readAttr(nextAttrs, "x") ?? 0);
+          const y = Number(readAttr(nextAttrs, "y") ?? 0);
+          const w = Number(readAttr(nextAttrs, "width") ?? 0);
+          const h = Number(readAttr(nextAttrs, "height") ?? 0);
+          if (w > 0 && h > 0 && w * h < vbArea * 0.85) {
+            box = { x1: x, y1: y, x2: x + w, y2: y + h, fill: parsedFill };
+          }
+        } else if (tag === "circle") {
+          const cx = Number(readAttr(nextAttrs, "cx") ?? 0);
+          const cy = Number(readAttr(nextAttrs, "cy") ?? 0);
+          const r = Number(readAttr(nextAttrs, "r") ?? 0);
+          if (r > 0 && Math.PI * r * r < vbArea * 0.85) {
+            box = { x1: cx - r, y1: cy - r, x2: cx + r, y2: cy + r, fill: parsedFill };
+          }
+        } else {
+          const cx = Number(readAttr(nextAttrs, "cx") ?? 0);
+          const cy = Number(readAttr(nextAttrs, "cy") ?? 0);
+          const rx = Number(readAttr(nextAttrs, "rx") ?? 0);
+          const ry = Number(readAttr(nextAttrs, "ry") ?? 0);
+          if (rx > 0 && ry > 0 && Math.PI * rx * ry < vbArea * 0.85) {
+            box = { x1: cx - rx, y1: cy - ry, x2: cx + rx, y2: cy + ry, fill: parsedFill };
+          }
+        }
+        if (box) opaqueShapes.push(box);
+      }
+    }
+
+    if (tag === "text" || tag === "tspan") {
+      const xRaw = readAttr(nextAttrs, "x");
+      const yRaw = readAttr(nextAttrs, "y");
+      const xVal = xRaw !== null && Number.isFinite(Number(xRaw)) ? Number(xRaw) : (tag === "tspan" && activeTextAnchor ? activeTextAnchor.x : null);
+      const yVal = yRaw !== null && Number.isFinite(Number(yRaw)) ? Number(yRaw) : (tag === "tspan" && activeTextAnchor ? activeTextAnchor.y : null);
+      const bg =
+        xVal !== null && yVal !== null
+          ? effectiveBgAt(xVal, yVal)
+          : (tag === "tspan" && activeTextAnchor ? activeTextAnchor.bg : surfaceColor);
+      if (tag === "text" && xVal !== null && yVal !== null) {
+        activeTextAnchor = { x: xVal, y: yVal, bg };
+      }
+
+      const localFallback = relativeLuminance(bg) > 0.35 ? "#111827" : "#f8fafc";
+      const explicitFill = readAttr(nextAttrs, "fill");
+      const styleFill = styleAttr ? extractStyleProp(styleAttr, "fill") : null;
+      const fillToCheck = styleFill ?? explicitFill;
+      const parsedTextFill = parseSvgColor(fillToCheck);
+
+      if (parsedTextFill && contrastRatio(parsedTextFill, bg) < 4.5) {
+        const adapted = ensureColorContrast(parsedTextFill, bg, 4.5, localFallback);
+        if (styleFill !== null && styleAttr !== null) {
+          nextAttrs = writeOrReplaceAttr(nextAttrs, "style", replaceStyleProp(styleAttr, "fill", adapted));
+        } else {
+          nextAttrs = writeOrReplaceAttr(nextAttrs, "fill", adapted);
+        }
+      } else if (!fillToCheck) {
+        nextAttrs = writeOrReplaceAttr(nextAttrs, "fill", bg !== surfaceColor ? localFallback : fallbackInk);
+      }
+    } else if (
+      tag === "rect" ||
+      tag === "circle" ||
+      tag === "ellipse" ||
+      tag === "path" ||
+      tag === "line" ||
+      tag === "polyline" ||
+      tag === "polygon"
+    ) {
+      const explicitStroke = readAttr(nextAttrs, "stroke");
+      const styleStroke = styleAttr ? extractStyleProp(styleAttr, "stroke") : null;
+      const strokeToCheck = styleStroke ?? explicitStroke;
+      const parsedStroke = parseSvgColor(strokeToCheck);
+      if (parsedStroke && contrastRatio(parsedStroke, surfaceColor) < 3.0) {
+        const adaptedStroke = ensureColorContrast(parsedStroke, surfaceColor, 3.2, fallbackInk);
+        if (styleStroke !== null && styleAttr !== null) {
+          nextAttrs = writeOrReplaceAttr(nextAttrs, "style", replaceStyleProp(styleAttr, "stroke", adaptedStroke));
+        } else {
+          nextAttrs = writeOrReplaceAttr(nextAttrs, "stroke", adaptedStroke);
+        }
+      }
+    }
+
+    return `<${rawTag}${nextAttrs}${selfClose}>`;
+  });
+}
 
 /**
  * Strips potentially unsafe script/event/external-resource constructs from LLM-authored SVGs
@@ -64,32 +390,95 @@ export function sanitizeSvgMarkup(rawSvg: string): string | null {
 
 function loadCachedSvgImage(
   rawSvg: string,
+  palette: MotionPalette,
 ): { img: HTMLImageElement; width: number; height: number } | null {
   const sanitized = sanitizeSvgMarkup(rawSvg);
   if (!sanitized) return null;
 
-  const hit = svgImageCache.get(sanitized);
+  const themedSvg = adaptSvgForPalette(sanitized, palette);
+  const cacheKey = `${palette.name}|${palette.surface}|${palette.textPrimary}|${themedSvg}`;
+  const hit = svgImageCache.get(cacheKey);
   if (hit) return hit;
 
   try {
     const img = Konva.Util.createImageElement();
     if (typeof document === "undefined" && typeof Buffer !== "undefined") {
-      (img as unknown as { src: Buffer }).src = Buffer.from(sanitized, "utf8");
+      (img as unknown as { src: Buffer }).src = Buffer.from(themedSvg, "utf8");
     } else {
-      img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(sanitized)}`;
+      img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(themedSvg)}`;
     }
     const w = Number(img.width) || 400;
     const h = Number(img.height) || 280;
     if (w > 0 && h > 0) {
-      if (svgImageCache.size > 64) svgImageCache.clear();
+      if (svgImageCache.size > 96) svgImageCache.clear();
       const entry = { img, width: w, height: h };
-      svgImageCache.set(sanitized, entry);
+      svgImageCache.set(cacheKey, entry);
       return entry;
     }
   } catch {
     return null;
   }
   return null;
+}
+
+export function drawWrappedCenteredText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  cx: number,
+  topY: number,
+  maxW: number,
+  maxLines: number,
+  startSize: number,
+  minSize: number,
+  weight: number | string,
+  fontFamily: string,
+  color: string,
+): number {
+  const cleaned = text.trim();
+  if (!cleaned) return 0;
+  const safeMaxW = Math.max(40, maxW);
+  const weightStr = String(weight) as "normal" | "bold" | "600" | "700" | "800";
+
+  let chosenSize = minSize;
+  let chosenLines: string[] = [];
+  for (let sz = startSize; sz >= minSize; sz -= 1) {
+    const lines = wrapTextLines(
+      cleaned,
+      safeMaxW,
+      sz,
+      weightStr,
+      ctx as unknown as TextMeasureContext,
+      fontFamily,
+    );
+    chosenSize = sz;
+    chosenLines = lines;
+    if (lines.length <= maxLines) break;
+  }
+
+  if (chosenLines.length > maxLines) {
+    const kept = chosenLines.slice(0, maxLines);
+    let last = kept[maxLines - 1];
+    ctx.save();
+    ctx.font = `${weight} ${chosenSize}px ${fontFamily}`;
+    while (last.length > 1 && ctx.measureText(`${last}…`).width > safeMaxW) {
+      last = last.slice(0, -1).trimEnd();
+    }
+    ctx.restore();
+    kept[maxLines - 1] = `${last}…`;
+    chosenLines = kept;
+  }
+
+  const lh = Math.round(chosenSize * 1.18);
+  ctx.save();
+  ctx.font = `${weight} ${chosenSize}px ${fontFamily}`;
+  ctx.fillStyle = color;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  chosenLines.forEach((line, idx) => {
+    ctx.fillText(line, cx, topY + idx * lh);
+  });
+  ctx.restore();
+  return chosenLines.length * lh;
 }
 
 function isCueActive(
@@ -408,6 +797,197 @@ export function routeDiagramEdge(
   };
 }
 
+export interface DiagramEdgePlacementInput {
+  label: string;
+  points: Point2D[];
+  defaultAnchor: Point2D;
+  color: string;
+  alpha: number;
+}
+
+export interface PlacedDiagramEdgeLabel {
+  label: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  anchorX: number;
+  anchorY: number;
+  color: string;
+  alpha: number;
+}
+
+function rectOverlapArea(
+  ax: number,
+  ay: number,
+  aw: number,
+  ah: number,
+  bx: number,
+  by: number,
+  bw: number,
+  bh: number,
+): number {
+  const ox = Math.max(0, Math.min(ax + aw, bx + bw) - Math.max(ax, bx));
+  const oy = Math.max(0, Math.min(ay + ah, by + bh) - Math.max(ay, by));
+  return ox * oy;
+}
+
+/**
+ * Places diagram edge labels along their routed polylines with candidate search
+ * so chips avoid covering diagram nodes, peer edge labels, and stage borders.
+ */
+export function placeDiagramEdgeLabels(
+  edges: DiagramEdgePlacementInput[],
+  nodeBoxes: DiagramNodeBox[],
+  stageBox: VisualStageBox,
+  calloutTopY: number,
+  ctx: CanvasRenderingContext2D,
+  palette: Pick<MotionPalette, "bodyFont">,
+): PlacedDiagramEdgeLabel[] {
+  const placed: PlacedDiagramEdgeLabel[] = [];
+  const maxChipW = Math.max(96, Math.min(168, Math.floor(stageBox.width * 0.29)));
+  const boundsMinX = stageBox.x + 8;
+  const boundsMaxX = stageBox.x + stageBox.width - 8;
+  const boundsMinY = stageBox.y + 8;
+  const boundsMaxY = Math.max(boundsMinY + 32, calloutTopY - 6);
+
+  const row0Nodes = nodeBoxes.filter((n) => n.row === 0);
+  const row0Top = row0Nodes.length ? Math.min(...row0Nodes.map((n) => n.y - n.h / 2)) : stageBox.y + 40;
+  const maxRow = nodeBoxes.length ? Math.max(...nodeBoxes.map((n) => n.row)) : 0;
+  const lastRowNodes = nodeBoxes.filter((n) => n.row === maxRow);
+  const lastRowBottom = lastRowNodes.length
+    ? Math.max(...lastRowNodes.map((n) => n.y + n.h / 2))
+    : stageBox.y + stageBox.height - 40;
+  const row1Nodes = nodeBoxes.filter((n) => n.row === 1);
+  const interRowMidY =
+    row0Nodes.length && row1Nodes.length
+      ? (Math.max(...row0Nodes.map((n) => n.y + n.h / 2)) + Math.min(...row1Nodes.map((n) => n.y - n.h / 2))) / 2
+      : null;
+
+  for (const edge of edges) {
+    if (!edge.label.trim() || edge.points.length < 2) continue;
+    const measured = measureChipLabel(ctx, edge.label, 12, palette.bodyFont, maxChipW);
+    const cw = measured.width;
+    const ch = measured.height;
+    if (cw <= 0 || ch <= 0) continue;
+
+    const midAnchor = edge.defaultAnchor;
+    const candidates: Array<{ cx: number; cy: number; anchorX: number; anchorY: number }> = [
+      { cx: midAnchor[0], cy: midAnchor[1], anchorX: midAnchor[0], anchorY: midAnchor[1] },
+    ];
+
+    const ts = [0.5, 0.34, 0.66, 0.2, 0.8];
+    const dxs = [0, -32, 32, -64, 64, -96, 96];
+    const dys = [0, -18, 18, -34, 34];
+
+    for (const t of ts) {
+      const [ax, ay] = samplePolylinePoint(edge.points, t);
+      for (const dy of dys) {
+        for (const dx of dxs) {
+          candidates.push({ cx: ax + dx, cy: ay + dy, anchorX: ax, anchorY: ay });
+        }
+      }
+      if (interRowMidY !== null) {
+        for (const dy of [-18, 0, 18]) {
+          for (const dx of [0, -56, 56, -110, 110]) {
+            candidates.push({ cx: ax + dx, cy: interRowMidY + dy, anchorX: ax, anchorY: ay });
+          }
+        }
+      }
+      if (boundsMinY + ch <= row0Top - 6) {
+        for (const topY of [row0Top - ch / 2 - 8, row0Top - ch / 2 - 36]) {
+          if (topY - ch / 2 >= boundsMinY) {
+            for (const dx of [0, -48, 48, -96, 96]) {
+              candidates.push({ cx: ax + dx, cy: topY, anchorX: ax, anchorY: ay });
+            }
+          }
+        }
+      }
+      if (lastRowBottom + ch + 6 <= boundsMaxY) {
+        const botY = lastRowBottom + ch / 2 + 8;
+        for (const dx of [0, -48, 48, -96, 96]) {
+          candidates.push({ cx: ax + dx, cy: botY, anchorX: ax, anchorY: ay });
+        }
+      }
+    }
+
+    let bestScore = Number.POSITIVE_INFINITY;
+    let bestCand = candidates[0];
+
+    for (const cand of candidates) {
+      const clampedCx = Math.max(boundsMinX + cw / 2, Math.min(boundsMaxX - cw / 2, cand.cx));
+      const clampedCy = Math.max(boundsMinY + ch / 2, Math.min(boundsMaxY - ch / 2, cand.cy));
+      const rx = clampedCx - cw / 2;
+      const ry = clampedCy - ch / 2;
+
+      let penalty = 0;
+
+      // Hard penalty for covering diagram nodes (4px breathing pad)
+      for (const node of nodeBoxes) {
+        const area = rectOverlapArea(
+          rx,
+          ry,
+          cw,
+          ch,
+          node.x - node.w / 2 - 4,
+          node.y - node.h / 2 - 4,
+          node.w + 8,
+          node.h + 8,
+        );
+        if (area > 0) {
+          penalty += 12000 + area * 80;
+        }
+      }
+
+      // Hard penalty for covering earlier placed edge labels (4px pad)
+      for (const prev of placed) {
+        const area = rectOverlapArea(
+          rx,
+          ry,
+          cw,
+          ch,
+          prev.x - prev.width / 2 - 4,
+          prev.y - prev.height / 2 - 4,
+          prev.width + 8,
+          prev.height + 8,
+        );
+        if (area > 0) {
+          penalty += 15000 + area * 100;
+        }
+      }
+
+      // Stage bounds penalty if stage was tighter than chip
+      if (cand.cx - cw / 2 < boundsMinX || cand.cx + cw / 2 > boundsMaxX) {
+        penalty += 1500;
+      }
+      if (cand.cy - ch / 2 < boundsMinY || cand.cy + ch / 2 > boundsMaxY) {
+        penalty += 1500;
+      }
+
+      penalty += Math.hypot(clampedCx - edge.defaultAnchor[0], clampedCy - edge.defaultAnchor[1]) * 0.25;
+
+      if (penalty < bestScore) {
+        bestScore = penalty;
+        bestCand = { cx: clampedCx, cy: clampedCy, anchorX: cand.anchorX, anchorY: cand.anchorY };
+      }
+    }
+
+    placed.push({
+      label: edge.label,
+      x: bestCand.cx,
+      y: bestCand.cy,
+      width: cw,
+      height: ch,
+      anchorX: bestCand.anchorX,
+      anchorY: bestCand.anchorY,
+      color: edge.color,
+      alpha: edge.alpha,
+    });
+  }
+
+  return placed;
+}
+
 function renderDiagram(
   ctx: CanvasRenderingContext2D,
   visual: Extract<SceneVisual, { kind: "diagram" }>,
@@ -422,17 +1002,34 @@ function renderDiagram(
 
   const cols = nodes.length <= 3 ? nodes.length : Math.ceil(nodes.length / 2);
   const rows = Math.ceil(nodes.length / cols);
-  const padX = 24;
-  const padY = 28;
-  const usableW = Math.max(180, box.width - padX * 2);
-  const usableH = Math.max(140, box.height - padY * 2 - (visual.callout ? 40 : 0));
-  const cellW = usableW / cols;
-  const cellH = usableH / rows;
   const edges = visual.edges ?? [];
   const hasEdgeLabels = edges.some((e) => Boolean(e.label?.trim()));
-  const widthRatio = cols >= 3 ? (hasEdgeLabels ? 0.62 : 0.7) : 0.72;
-  const nodeW = Math.min(176, cellW * widthRatio);
-  const nodeH = Math.min(112, cellH * 0.72);
+
+  const idxById = new Map(nodes.map((n, i) => [n.id, i]));
+  const hasTopSkipEdge = edges.some((e) => {
+    const fi = idxById.get(e.from);
+    const ti = idxById.get(e.to);
+    if (fi === undefined || ti === undefined) return false;
+    return Math.floor(fi / cols) === 0 && Math.floor(ti / cols) === 0 && Math.abs((fi % cols) - (ti % cols)) > 1;
+  });
+
+  const calloutMaxW = Math.max(120, box.width - 32);
+  const calloutMetrics = visual.callout
+    ? measureChipLabel(ctx, visual.callout, 18, palette.bodyFont, calloutMaxW)
+    : null;
+  const calloutReserve = calloutMetrics && calloutMetrics.height > 0 ? calloutMetrics.height + 14 : 0;
+  const topLaneReserve = hasTopSkipEdge ? 34 : 10;
+
+  const padX = 20;
+  const padY = 18;
+  const usableW = Math.max(180, box.width - padX * 2);
+  const usableH = Math.max(140, box.height - padY - topLaneReserve - calloutReserve - 12);
+  const cellW = usableW / cols;
+  const cellH = usableH / rows;
+  const widthRatio = cols >= 3 ? (hasEdgeLabels ? 0.64 : 0.72) : (hasEdgeLabels ? 0.68 : 0.74);
+  const heightRatio = rows >= 2 && hasEdgeLabels ? 0.56 : 0.72;
+  const nodeW = Math.min(184, cellW * widthRatio);
+  const nodeH = Math.min(108, cellH * heightRatio);
 
   const posById = new Map<string, DiagramNodeBox>();
   const allNodeBoxes: DiagramNodeBox[] = [];
@@ -440,14 +1037,14 @@ function renderDiagram(
     const r = Math.floor(idx / cols);
     const c = idx % cols;
     const cx = box.x + padX + cellW * (c + 0.5);
-    const cy = box.y + padY + cellH * (r + 0.5);
+    const cy = box.y + padY + topLaneReserve + cellH * (r + 0.5);
     const nodeBox: DiagramNodeBox = { id: n.id, x: cx, y: cy, w: nodeW, h: nodeH, row: r, col: c };
     posById.set(n.id, nodeBox);
     allNodeBoxes.push(nodeBox);
   });
 
   // Draw edge lines and traveling packets first so nodes layer cleanly above endpoints
-  const pendingEdgeLabels: Array<{ label: string; x: number; y: number; color: string; alpha: number }> = [];
+  const pendingEdgeLabels: DiagramEdgePlacementInput[] = [];
   edges.forEach((edge, idx) => {
     const from = posById.get(edge.from);
     const to = posById.get(edge.to);
@@ -474,15 +1071,15 @@ function renderDiagram(
     if (edge.label && rev > 0.45) {
       pendingEdgeLabels.push({
         label: edge.label,
-        x: routed.labelPos[0],
-        y: routed.labelPos[1],
+        points: pts,
+        defaultAnchor: routed.labelPos,
         color: edgeColor,
         alpha: rev * 0.95,
       });
     }
   });
 
-  // Draw nodes
+  // Draw nodes with clean word wrapping (never horizontal glyph squishing)
   const accents = [palette.accentPrimary, palette.accentSecondary, palette.accentWarm];
   nodes.forEach((n, idx) => {
     const geom = posById.get(n.id)!;
@@ -502,19 +1099,46 @@ function renderDiagram(
     ctx.lineWidth = cueState.active ? palette.activeStrokeWidth : palette.strokeWidth;
     ctx.stroke();
 
+    const iconSize = Math.min(22, Math.max(16, Math.round(geom.h * 0.21)));
+    const iconY = ry + Math.round(iconSize * 0.78) + 4;
     const iconName = resolveIconName(n.icon, `${n.label} ${n.sublabel ?? ""}`, idx);
-    drawVectorIcon(ctx, iconName, geom.x, ry + 26, 26, col, rev);
+    drawVectorIcon(ctx, iconName, geom.x, iconY, iconSize, col, rev);
 
-    ctx.font = `${palette.displayWeight} 21px ${palette.displayFont}`;
-    ctx.fillStyle = palette.textPrimary;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "top";
-    ctx.fillText(n.label, geom.x, ry + 45, geom.w - 16);
+    const textTopY = iconY + Math.round(iconSize * 0.55) + 4;
+    const innerTextW = Math.max(48, geom.w - 14);
+    const labelUsedH = drawWrappedCenteredText(
+      ctx,
+      n.label,
+      geom.x,
+      textTopY,
+      innerTextW,
+      2,
+      16,
+      12,
+      palette.displayWeight,
+      palette.displayFont,
+      palette.textPrimary,
+    );
 
     if (n.sublabel) {
-      ctx.font = `${palette.bodyWeight} 17px ${palette.bodyFont}`;
-      ctx.fillStyle = palette.textMuted;
-      ctx.fillText(n.sublabel, geom.x, ry + 71, geom.w - 16);
+      const subY = textTopY + labelUsedH + 3;
+      const remH = ry + geom.h - 5 - subY;
+      if (remH >= 12) {
+        const maxSubLines = remH >= 28 ? 2 : 1;
+        drawWrappedCenteredText(
+          ctx,
+          n.sublabel,
+          geom.x,
+          subY,
+          innerTextW,
+          maxSubLines,
+          13,
+          10.5,
+          palette.bodyWeight,
+          palette.bodyFont,
+          palette.textMuted,
+        );
+      }
     }
     ctx.restore();
 
@@ -523,27 +1147,67 @@ function renderDiagram(
     }
   });
 
-  // Draw edge labels after nodes so chips remain crisp and never clipped behind boxes
+  // Draw collision-avoided edge labels after nodes so chips never cover nodes or each other
   const solidChip = palette.chipStyle === "solid";
-  for (const lbl of pendingEdgeLabels) {
-    drawChipLabel(ctx, lbl.label, lbl.x, lbl.y, lbl.color, palette.bgStart, lbl.alpha, 16, palette.bodyFont, Math.min(10, palette.radius), solidChip, palette.chipInk);
+  const calloutCenterY = calloutMetrics
+    ? box.y + box.height - calloutMetrics.height / 2 - 8
+    : box.y + box.height;
+  const calloutTopY = calloutMetrics ? calloutCenterY - calloutMetrics.height / 2 : box.y + box.height;
+  const placedLabels = placeDiagramEdgeLabels(
+    pendingEdgeLabels,
+    allNodeBoxes,
+    box,
+    calloutTopY,
+    ctx,
+    palette,
+  );
+  for (const lbl of placedLabels) {
+    const dist = Math.hypot(lbl.x - lbl.anchorX, lbl.y - lbl.anchorY);
+    if (dist > 22) {
+      ctx.save();
+      ctx.globalAlpha = lbl.alpha * 0.55;
+      ctx.strokeStyle = lbl.color;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 2]);
+      ctx.beginPath();
+      ctx.moveTo(lbl.anchorX, lbl.anchorY);
+      ctx.lineTo(lbl.x, lbl.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+    drawChipLabel(
+      ctx,
+      lbl.label,
+      lbl.x,
+      lbl.y,
+      lbl.color,
+      palette.bgStart,
+      lbl.alpha,
+      12,
+      palette.bodyFont,
+      Math.min(10, palette.radius),
+      solidChip,
+      palette.chipInk,
+      lbl.width,
+    );
   }
 
-  if (visual.callout) {
+  if (visual.callout && calloutMetrics) {
     const cp = easeOutCubic(seg(timeSec, 0.9, 1.45));
     drawChipLabel(
       ctx,
       visual.callout,
       box.x + box.width / 2,
-      box.y + box.height - 24,
+      calloutCenterY,
       palette.accentWarm,
       palette.surfaceActive,
       cp,
-      19,
+      18,
       palette.bodyFont,
       Math.min(10, palette.radius),
       solidChip,
       palette.chipInk,
+      calloutMaxW,
     );
   }
 }
@@ -605,11 +1269,19 @@ function renderChart(
     if (visual.metric_label) {
       ctx.save();
       ctx.globalAlpha = easeOutCubic(seg(timeSec, 0.5, 1.0));
-      ctx.font = `${palette.bodyWeight} 22px ${palette.bodyFont}`;
-      ctx.fillStyle = palette.textSecondary;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "top";
-      ctx.fillText(visual.metric_label, cx, cy + r + 24, box.width - 40);
+      drawWrappedCenteredText(
+        ctx,
+        visual.metric_label,
+        cx,
+        cy + r + 24,
+        box.width - 40,
+        2,
+        22,
+        15,
+        palette.bodyWeight,
+        palette.bodyFont,
+        palette.textSecondary,
+      );
       ctx.restore();
     }
   } else {
@@ -629,29 +1301,40 @@ function renderChart(
     if (visual.metric_label) {
       ctx.save();
       ctx.globalAlpha = easeOutCubic(seg(timeSec, 0.45, 0.95));
-      ctx.font = `${palette.bodyWeight} 22px ${palette.bodyFont}`;
-      ctx.fillStyle = palette.textSecondary;
-      ctx.textAlign = "center";
-      ctx.textBaseline = "top";
-      ctx.fillText(visual.metric_label, cx, cy + r + 26, box.width - 40);
+      drawWrappedCenteredText(
+        ctx,
+        visual.metric_label,
+        cx,
+        cy + r + 26,
+        box.width - 40,
+        2,
+        22,
+        15,
+        palette.bodyWeight,
+        palette.bodyFont,
+        palette.textSecondary,
+      );
       ctx.restore();
     }
   }
 
   if (visual.callout) {
+    const calloutW = Math.max(120, box.width - 32);
+    const cm = measureChipLabel(ctx, visual.callout, 18, palette.bodyFont, calloutW);
     drawChipLabel(
       ctx,
       visual.callout,
       box.x + box.width / 2,
-      box.y + box.height - 24,
+      box.y + box.height - cm.height / 2 - 8,
       palette.accentWarm,
       palette.surfaceActive,
       easeOutCubic(seg(timeSec, 0.9, 1.4)),
-      19,
+      18,
       palette.bodyFont,
       Math.min(10, palette.radius),
       solidChip,
       palette.chipInk,
+      calloutW,
     );
   }
 }
@@ -705,11 +1388,19 @@ function renderMetaphor(
   drawVectorIcon(ctx, leftIcon, leftX, cy, r * 0.98, palette.accentPrimary, clamp01(lp));
   ctx.save();
   ctx.globalAlpha = clamp01(lp);
-  ctx.font = `${palette.displayWeight} 21px ${palette.displayFont}`;
-  ctx.fillStyle = palette.textPrimary;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "top";
-  ctx.fillText(visual.left_label, leftX, cy + r + 16, box.width * 0.4);
+  drawWrappedCenteredText(
+    ctx,
+    visual.left_label,
+    leftX,
+    cy + r + 14,
+    box.width * 0.4,
+    2,
+    20,
+    14,
+    palette.displayWeight,
+    palette.displayFont,
+    palette.textPrimary,
+  );
   ctx.restore();
 
   // Optional stick figure guide cleanly left of the medallion ring
@@ -735,27 +1426,38 @@ function renderMetaphor(
   drawVectorIcon(ctx, rightIcon, rightX, cy, r * 0.98, palette.accentSecondary, clamp01(rp));
   ctx.save();
   ctx.globalAlpha = clamp01(rp);
-  ctx.font = `${palette.displayWeight} 21px ${palette.displayFont}`;
-  ctx.fillStyle = palette.textPrimary;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "top";
-  ctx.fillText(visual.right_label, rightX, cy + r + 16, box.width * 0.42);
+  drawWrappedCenteredText(
+    ctx,
+    visual.right_label,
+    rightX,
+    cy + r + 14,
+    box.width * 0.42,
+    2,
+    20,
+    14,
+    palette.displayWeight,
+    palette.displayFont,
+    palette.textPrimary,
+  );
   ctx.restore();
 
   if (visual.caption) {
+    const capMaxW = Math.max(120, box.width - 32);
+    const cm = measureChipLabel(ctx, visual.caption, 18, palette.bodyFont, capMaxW);
     drawChipLabel(
       ctx,
       visual.caption,
       box.x + box.width / 2,
-      box.y + box.height - 24,
+      box.y + box.height - cm.height / 2 - 8,
       palette.accentWarm,
       palette.surfaceActive,
       easeOutCubic(seg(timeSec, 0.5, 1.0)),
-      20,
+      18,
       palette.bodyFont,
       Math.min(10, palette.radius),
       solidChip,
       palette.chipInk,
+      capMaxW,
     );
   }
 }
@@ -768,10 +1470,16 @@ function renderSvgSketch(
   palette: MotionPalette,
 ): void {
   const solidChip = palette.chipStyle === "solid";
-  const loaded = loadCachedSvgImage(visual.svg);
-  const pad = 24;
+  const loaded = loadCachedSvgImage(visual.svg, palette);
+  const capMaxW = Math.max(120, box.width - 32);
+  const capMetrics = visual.caption
+    ? measureChipLabel(ctx, visual.caption, 18, palette.bodyFont, capMaxW)
+    : null;
+  const capReserve = capMetrics && capMetrics.height > 0 ? capMetrics.height + 16 : 0;
+
+  const pad = 20;
   const maxW = Math.max(120, box.width - pad * 2);
-  const maxH = Math.max(120, box.height - pad * 2 - (visual.caption ? 34 : 0));
+  const maxH = Math.max(120, box.height - pad * 2 - capReserve);
   const reveal = easeOutCubic(seg(timeSec, 0.05, 0.55));
 
   if (loaded) {
@@ -807,20 +1515,21 @@ function renderSvgSketch(
     );
   }
 
-  if (visual.caption) {
+  if (visual.caption && capMetrics) {
     drawChipLabel(
       ctx,
       visual.caption,
       box.x + box.width / 2,
-      box.y + box.height - 24,
+      box.y + box.height - capMetrics.height / 2 - 8,
       palette.accentPrimary,
       palette.surfaceActive,
       easeOutCubic(seg(timeSec, 0.55, 1.05)),
-      20,
+      18,
       palette.bodyFont,
       Math.min(10, palette.radius),
       solidChip,
       palette.chipInk,
+      capMaxW,
     );
   }
 }

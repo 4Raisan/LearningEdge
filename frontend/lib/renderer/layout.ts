@@ -405,9 +405,13 @@ export function computeSceneLayout(
         curY += rowH + 12;
       }
     } else if (innerW >= 820) {
-      // Split landscape: visual left (55%), concise key-point cards right (45%)
+      // Split landscape: visual left (55%, or 58% for dense 5-6 node diagrams), concise cards right
       const colGap = 24;
-      const visualW = Math.floor((innerW - colGap) * 0.55);
+      const isDenseDiagram =
+        scene.visual?.kind === "diagram" &&
+        (scene.visual.nodes?.length ?? 0) >= 5 &&
+        scene.items.length <= 3;
+      const visualW = Math.floor((innerW - colGap) * (isDenseDiagram ? 0.58 : 0.55));
       const itemsW = innerW - colGap - visualW;
       visualBox = {
         x: THEME.safeMargin,
