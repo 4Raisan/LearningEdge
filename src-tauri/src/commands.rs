@@ -498,6 +498,39 @@ pub async fn get_voice_catalog() -> Result<crate::models::VoiceCatalog, String> 
     .map_err(|e| e.to_string())
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ExternalEnginesStatus {
+    pub manim_available: bool,
+    pub manim_path: Option<String>,
+    pub edge_tts_available: bool,
+    pub ffmpeg_available: bool,
+    pub sapi_voice_count: usize,
+}
+
+#[tauri::command]
+pub async fn get_external_engines_status(
+    state: State<'_, AppState>,
+) -> Result<ExternalEnginesStatus, String> {
+    let ffmpeg_available = state.tools.ffmpeg.is_file() || state.tools.ffmpeg.to_string_lossy() == "ffmpeg";
+    let status = tokio::task::spawn_blocking(move || {
+        let manim = crate::sidecars::find_manim_cli();
+        let edge_tts_available = crate::sidecars::find_edge_tts_cmd().is_some();
+        let sapi_voice_count = crate::providers::narration::list_windows_voices()
+            .map(|v| v.len())
+            .unwrap_or(0);
+        ExternalEnginesStatus {
+            manim_available: manim.is_some(),
+            manim_path: manim.map(|p| p.to_string_lossy().into_owned()),
+            edge_tts_available,
+            ffmpeg_available,
+            sapi_voice_count,
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(status)
+}
+
 #[tauri::command]
 pub async fn get_provider_capabilities() -> Result<Vec<ModelCapabilities>, String> {
     Ok(known_model_capabilities())

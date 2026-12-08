@@ -171,6 +171,18 @@ pub fn find_edge_tts_cmd() -> Option<(PathBuf, Vec<String>)> {
     None
 }
 
+/// Optional auto-detection hook for Manim Community Edition (MIT).
+/// Returns Some(path) when `manim` is installed on PATH or configured via `LEARNINGEDGE_MANIM_PATH`.
+pub fn find_manim_cli() -> Option<PathBuf> {
+    if let Ok(explicit) = std::env::var("LEARNINGEDGE_MANIM_PATH") {
+        let p = PathBuf::from(explicit);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    find_in_path("manim")
+}
+
 #[cfg(test)]
 mod tests {
     use super::find_render_script;

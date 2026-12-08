@@ -62,6 +62,7 @@ pub fn run() {
             commands::save_preset,
             commands::get_windows_voices,
             commands::get_voice_catalog,
+            commands::get_external_engines_status,
             commands::get_provider_capabilities,
             commands::store_provider_secret,
             commands::check_provider_secret,

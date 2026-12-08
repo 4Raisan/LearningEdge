@@ -1,3 +1,4 @@
+pub mod audio_analysis;
 pub mod edge_tts;
 pub mod model_audio;
 pub mod narration;
