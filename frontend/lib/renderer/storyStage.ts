@@ -954,10 +954,10 @@ function drawStoryEnvironment(
   if (grammar.layoutMode === "whiteboard_drawon") {
     ctx.fillStyle = "#FFFFFF";
     ctx.fillRect(0, 0, width, height);
-    // Dry-erase aluminum frame + marker tray
+    // Dry-erase aluminum frame clear of header typography + marker tray
     ctx.strokeStyle = "#CBD5E1";
-    ctx.lineWidth = 8;
-    ctx.strokeRect(18, 18, width - 36, height - 36);
+    ctx.lineWidth = 4;
+    ctx.strokeRect(12, 8, width - 24, height - 16);
     ctx.fillStyle = "#E2E8F0";
     ctx.fillRect(28, floorY + 2, width - 56, 12);
     // Dry-erase marker & eraser silhouettes resting on tray
@@ -1888,6 +1888,28 @@ function drawStoryStateBanner(
       ctx.restore();
       return;
     }
+    case "marker_header": {
+      // B9 Whiteboard: dry-erase title clear of aluminum border + blue marker rule
+      ctx.font = `700 24px ${palette.displayFont}`;
+      ctx.fillStyle = "#0F172A";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.fillText(title, width * 0.5, 22, width - 220);
+      ctx.font = `600 14px ${palette.bodyFont}`;
+      const pillW = Math.min(width - 180, Math.max(260, ctx.measureText(label).width + 36));
+      const pillX = (width - pillW) / 2;
+      roundedRectPath(ctx, pillX, 58, pillW, 28, 14);
+      ctx.fillStyle = "rgba(248, 250, 252, 0.94)";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(29, 78, 216, 0.55)";
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.fillStyle = "#1E3A8A";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, width * 0.5, 72);
+      ctx.restore();
+      return;
+    }
     default: {
       drawWrappedCenteredText(
         ctx,
@@ -2142,10 +2164,13 @@ export function renderStickmanStoryScene(
         headband: st.miraHeadband,
       },
     ]) {
-      const podW = pod.active ? 228 : 176;
-      const podH = pod.active ? 186 : 132;
+      const podW = pod.active ? 236 : 186;
+      const podH = pod.active ? 198 : 148;
       const podX = pod.x - podW / 2;
       const podY = pod.footY - podH + 14;
+      const bustScale = pod.active ? 1.24 : 0.94;
+      const bustFootY = podY + podH * 0.62 + 138 * bustScale;
+      const charCenterX = pod.x + 12;
       ctx.save();
       ctx.fillStyle = pod.active ? "#FFFFFF" : "#F1F5F9";
       ctx.strokeStyle = pod.active ? st.accentA : "#CBD5E1";
@@ -2156,9 +2181,9 @@ export function renderStickmanStoryScene(
       ctx.clip();
 
       drawStoryPuppet(ctx, {
-        x: pod.x,
-        footY: pod.footY + 46,
-        scale: pod.scale,
+        x: charCenterX,
+        footY: bustFootY,
+        scale: bustScale,
         limbColor: st.limb,
         headFill: pod.headFill,
         limbWidth: limbW,
@@ -2171,18 +2196,18 @@ export function renderStickmanStoryScene(
         blink: ((t + (pod.who === "mira" ? 1.1 : 0)) % 3.4) > 3.22,
         mouthState: beat.speaking && pod.active && Math.sin(t * 14) > -0.05 ? "talk" : "smile",
         eyebrowMood: "raised",
-        leftTarget: { x: pod.x - 42, y: pod.footY - 64 + kaiSwing },
-        rightTarget: { x: pod.x + 42, y: pod.footY - 72 },
+        leftTarget: { x: charCenterX - 46, y: podY + podH * 0.66 + kaiSwing },
+        rightTarget: { x: charCenterX + 36, y: podY + podH * 0.72 },
       });
 
       ctx.fillStyle = pod.active ? st.accentA : "#64748B";
-      roundedRectPath(ctx, podX + 10, podY + 10, 74, 22, 11);
+      roundedRectPath(ctx, podX + 10, podY + 10, 68, 22, 11);
       ctx.fill();
       ctx.fillStyle = "#FFFFFF";
       ctx.font = `700 12px ${palette.monoFont}`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(pod.label, podX + 47, podY + 21);
+      ctx.fillText(pod.label, podX + 44, podY + 21);
       ctx.restore();
     }
   } else {
