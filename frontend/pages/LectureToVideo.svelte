@@ -22,6 +22,7 @@
   import { invokeTauri, isTauriRuntime, resolveVideoUrl, type RunArtifactsBundle } from "../lib/tauriApi";
   interface LectureItem {
     id: string;
+    runId?: string;
     title: string;
     content: string;
     submittedAt: string;
@@ -33,6 +34,7 @@
     error?: string | null;
     videoUrl?: string;
     videoPath?: string;
+    videoVersion?: number;
     durationMs?: number;
     coverage?: RunArtifactsBundle["coverage_report"];
     requiredPoints?: { id: string; title: string }[];
@@ -88,36 +90,63 @@
     history = history.map((item) => item.id === id ? { ...item, ...patch } : item);
   }
 
+  async function pollRun(id: string, run_id: string) {
+    while (true) {
+      const { run, video_manifest, coverage_report, verified_notes } = await invokeTauri<RunArtifactsBundle>("get_run_artifacts", { runId: run_id });
+      updateItem(id, {
+        runId: run_id,
+        status: run.status,
+        stage: run.current_stage,
+        error: run.error_message || run.held_reason,
+        coverage: coverage_report,
+        requiredPoints: verified_notes?.points.filter(point => point.required),
+        exportedIds: video_manifest?.trace_index.filter(entry =>
+          entry.video_segments.some(segment => segment.end_ms > segment.start_ms)
+        ).map(entry => entry.note_point_id),
+      });
+      if (run.status === "completed" || run.status === "held_for_review") {
+        if (video_manifest?.video_path) {
+          updateItem(id, {
+            videoUrl: await resolveVideoUrl(video_manifest.video_path),
+            videoPath: video_manifest.video_path,
+            videoVersion: Date.now(),
+            durationMs: video_manifest.total_duration_ms,
+          });
+        } else if (run.status === "completed") {
+          throw new Error("The export completed without a video file.");
+        }
+        return;
+      }
+      if (run.status === "failed") return;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  }
+
   async function trackVideo(id: string, content: string) {
     try {
       if (!isTauriRuntime()) throw new Error("Open LearningEdge desktop to generate a video.");
       const { run_id } = await invokeTauri<{ run_id: string }>("run_lecture_text", { lectureText: content, settings: { notes:settings.notes, video:settings.video, depth, auto_graph:autoGraph, sfx_enabled:sfxEnabled, portrait, video_theme:videoTheme } });
-      while (true) {
-        const { run, video_manifest, coverage_report, verified_notes } = await invokeTauri<RunArtifactsBundle>("get_run_artifacts", { runId: run_id });
-        updateItem(id, {
-          status: run.status,
-          stage: run.current_stage,
-          error: run.error_message || run.held_reason,
-          coverage: coverage_report,
-          requiredPoints: verified_notes?.points.filter(point => point.required),
-          exportedIds: video_manifest?.trace_index.filter(entry =>
-            entry.video_segments.some(segment => segment.end_ms > segment.start_ms)
-          ).map(entry => entry.note_point_id),
-        });
-        if (run.status === "completed") {
-          if (!video_manifest) throw new Error("The export completed without a video file.");
-          updateItem(id, {
-            videoUrl: await resolveVideoUrl(video_manifest.video_path),
-            videoPath: video_manifest.video_path,
-            durationMs: video_manifest.total_duration_ms,
-          });
-          return;
-        }
-        if (run.status === "failed" || run.status === "held_for_review") return;
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-      }
+      updateItem(id, { runId: run_id });
+      await pollRun(id, run_id);
     } catch (error) {
       updateItem(id, { status: "failed", error: String(error) });
+    }
+  }
+
+  async function handleRepairGaps() {
+    if (!current || isGenerating) return;
+    if (!current.runId) {
+      handleSubmit();
+      return;
+    }
+    const targetId = current.id;
+    const targetRunId = current.runId;
+    try {
+      updateItem(targetId, { status: "queued", stage: "scene_plan", error: null });
+      await invokeTauri("repair_run_coverage_gaps", { runId: targetRunId });
+      await pollRun(targetId, targetRunId);
+    } catch (error) {
+      updateItem(targetId, { status: "failed", error: String(error) });
     }
   }
 
@@ -462,7 +491,7 @@
 
     <div class="portal-frame">
       {#if current?.videoUrl}
-        {#key current.videoUrl}
+        {#key `${current.videoUrl}|${current.videoVersion ?? 0}`}
           <!-- The exported MP4 already contains its caption track. -->
           <!-- svelte-ignore a11y_media_has_caption -->
           <video class="explainer-video" controls src={current.videoUrl}></video>
@@ -499,6 +528,11 @@
         {:else}
           <progress aria-label="Coverage awaiting verification" value={0} max={100}></progress>
           <span>{current?.coverage || current?.status === "held_for_review" ? "Coverage needs review" : "Awaiting concept verification"}</span>
+        {/if}
+        {#if current?.status === "held_for_review" && !isGenerating}
+          <button type="button" class="retry-gaps-btn" onclick={handleRepairGaps}>
+            {current.runId ? "Add missed part only" : "Regenerate video"}
+          </button>
         {/if}
       </div>
   </section>
@@ -1072,6 +1106,23 @@
   .coverage-card progress {
     width: 100%;
     accent-color: #56dba4;
+  }
+
+  .retry-gaps-btn {
+    margin-left: auto;
+    padding: 5px 12px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: var(--accent, #2563eb);
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .retry-gaps-btn:hover {
+    filter: brightness(1.08);
   }
 
   .generation-error {

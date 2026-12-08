@@ -74,7 +74,7 @@ describe("DOM Integration: ThemePicker Persistence & Knowledge Graph Deselect", 
 
       await trigger.click();
       const options = page.locator('[role="listbox"] [role="option"]');
-      expect(await options.count()).toBe(7);
+      expect(await options.count()).toBe(16);
 
       // Register a theme at runtime and verify ThemePicker renders it reactively
       const themeModUrl = "/frontend/lib/renderer/theme.ts";
@@ -92,7 +92,7 @@ describe("DOM Integration: ThemePicker Persistence & Knowledge Graph Deselect", 
         );
       }, themeModUrl);
 
-      expect(await options.count()).toBe(8);
+      expect(await options.count()).toBe(17);
       const runtimeOpt = page.locator('[role="option"]', { hasText: "Runtime Lab" });
       await runtimeOpt.click();
 

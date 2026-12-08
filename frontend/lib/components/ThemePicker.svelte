@@ -29,6 +29,8 @@
   let selected = $derived(
     options.find((opt) => opt.id === normalizedId) ?? options[0]
   );
+  let explainerOptions = $derived(options.filter((opt) => opt.category !== "story"));
+  let storyOptions = $derived(options.filter((opt) => opt.category === "story"));
 
   function choose(id: string) {
     if (!isKnownVideoTheme(id)) return;
@@ -73,6 +75,9 @@
       </span>
     </span>
     <span class="trigger-text">{selected.label}</span>
+    {#if selected.category === "story"}
+      <span class="story-badge">Story</span>
+    {/if}
     <svg class="chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
       <path d="M6 9l6 6 6-6" />
     </svg>
@@ -80,38 +85,80 @@
 
   {#if open}
     <div class="popover" role="listbox" aria-label={label}>
-      {#each options as opt (opt.id)}
-        {@const active = opt.id === selected.id}
-        <button
-          type="button"
-          class="option"
-          class:active
-          role="option"
-          aria-selected={active}
-          onclick={() => choose(opt.id)}
-        >
-          <span
-            class="thumb"
-            style={`background:${opt.bgPreview};border-color:${active ? opt.accentPreview : "rgba(148,163,184,0.32)"}`}
-            aria-hidden="true"
+      {#if explainerOptions.length > 0}
+        <div class="group-heading">Explainer Themes (Slides &amp; Diagrams)</div>
+        {#each explainerOptions as opt (opt.id)}
+          {@const active = opt.id === selected.id}
+          <button
+            type="button"
+            class="option"
+            class:active
+            role="option"
+            aria-selected={active}
+            onclick={() => choose(opt.id)}
           >
-            <span class="thumb-card" style={`background:${opt.surfacePreview}`}>
-              <span class="thumb-type" style={`color:${opt.inkPreview};font-family:${opt.displayFont}`}>Aa</span>
-              <span class="thumb-dots">
-                <i style={`background:${opt.accentPreview}`}></i>
-                <i style={`background:${opt.accentSecondaryPreview}`}></i>
+            <span
+              class="thumb"
+              style={`background:${opt.bgPreview};border-color:${active ? opt.accentPreview : "rgba(148,163,184,0.32)"}`}
+              aria-hidden="true"
+            >
+              <span class="thumb-card" style={`background:${opt.surfacePreview}`}>
+                <span class="thumb-type" style={`color:${opt.inkPreview};font-family:${opt.displayFont}`}>Aa</span>
+                <span class="thumb-dots">
+                  <i style={`background:${opt.accentPreview}`}></i>
+                  <i style={`background:${opt.accentSecondaryPreview}`}></i>
+                </span>
               </span>
             </span>
-          </span>
-          <span class="option-meta">
-            <strong>{opt.label}</strong>
-            <small>{opt.tagline}</small>
-          </span>
-          {#if active}
-            <span class="check" aria-hidden="true">✓</span>
-          {/if}
-        </button>
-      {/each}
+            <span class="option-meta">
+              <strong>{opt.label}</strong>
+              <small>{opt.tagline}</small>
+            </span>
+            {#if active}
+              <span class="check" aria-hidden="true">✓</span>
+            {/if}
+          </button>
+        {/each}
+      {/if}
+
+      {#if storyOptions.length > 0}
+        <div class="group-heading story-heading">Stickman Story Mode (B1–B9 · Full-Frame Story)</div>
+        {#each storyOptions as opt (opt.id)}
+          {@const active = opt.id === selected.id}
+          <button
+            type="button"
+            class="option"
+            class:active
+            role="option"
+            aria-selected={active}
+            onclick={() => choose(opt.id)}
+          >
+            <span
+              class="thumb"
+              style={`background:${opt.bgPreview};border-color:${active ? opt.accentPreview : "rgba(148,163,184,0.32)"}`}
+              aria-hidden="true"
+            >
+              <span class="thumb-story" style={`background:${opt.surfacePreview};color:${opt.inkPreview}`}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="5.5" r="3" />
+                  <path d="M12 8.5v6.5M8 12l4-1.5 4 1.5M9 21l3-6 3 6" />
+                </svg>
+                <span class="thumb-dots">
+                  <i style={`background:${opt.accentPreview}`}></i>
+                  <i style={`background:${opt.accentSecondaryPreview}`}></i>
+                </span>
+              </span>
+            </span>
+            <span class="option-meta">
+              <strong>{opt.label}</strong>
+              <small>{opt.tagline}</small>
+            </span>
+            {#if active}
+              <span class="check" aria-hidden="true">✓</span>
+            {/if}
+          </button>
+        {/each}
+      {/if}
     </div>
   {/if}
 </div>
@@ -199,17 +246,24 @@
     bottom: calc(100% + 6px);
     left: 0;
     z-index: 40;
-    width: 276px;
-    max-height: 330px;
+    width: min(470px, calc(100vw - 32px));
+    max-height: 390px;
     overflow-y: auto;
-    padding: 6px;
+    padding: 8px;
     border-radius: 10px;
     border: 1px solid var(--border, #334155);
     background: var(--panel, #14171f);
     box-shadow: 0 14px 36px rgba(0, 0, 0, 0.52);
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  @media (max-width: 520px) {
+    .popover {
+      width: 280px;
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 
   .option {
@@ -247,13 +301,42 @@
     flex: none;
   }
 
-  .thumb-card {
+  .thumb-card,
+  .thumb-story {
     width: 100%;
     border-radius: 3px;
     padding: 0 4px;
     display: flex;
     align-items: center;
     justify-content: space-between;
+  }
+
+  .story-badge {
+    font-size: 9.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(56, 189, 248, 0.16);
+    color: var(--accent, #38bdf8);
+    line-height: 1.3;
+  }
+
+  .group-heading {
+    grid-column: 1 / -1;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted, #94a3b8);
+    padding: 4px 6px 2px;
+  }
+
+  .story-heading {
+    margin-top: 6px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(148, 163, 184, 0.2);
   }
 
   .thumb-type {
