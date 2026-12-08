@@ -7,10 +7,11 @@ use std::process::Command;
 
 use crate::db;
 use crate::models::{
-    LayoutMetrics, NoteVideoTrace, PresetConfig, ScenePlan, SceneSpec, SentenceCue, TimeRangeMs,
-    VerifiedNotes, VideoManifest, VideoSceneEntry,
+    LayoutMetrics, NoteVideoTrace, PipelineLogEntry, PresetConfig, ScenePlan, SceneSpec,
+    SentenceCue, TimeRangeMs, VerifiedNotes, VideoManifest, VideoSceneEntry,
 };
 use crate::pipeline::ingest::sha256_hex;
+use crate::pipeline::orchestrator::append_run_log;
 use crate::providers::narration::{concat_wav_files, pad_wav_to_duration, NarrationProvider};
 use crate::providers::sfx::mix_scene_sfx;
 use crate::sidecars::ToolPaths;
@@ -221,7 +222,6 @@ fn stream_signature(summary: &str) -> Option<String> {
     Some(format!("{codec}|{width}x{height}|{pix_fmt}"))
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub(crate) struct ConcatReport {
     pub fallback_used: bool,
@@ -595,12 +595,14 @@ pub async fn render_scene_plan_to_video(
         let cues_c = p.cues.clone();
         let theme_c = preset.video_theme.clone();
         let target_clip_c = p.target_clip.clone();
+        let out_dir_c = output_dir.to_path_buf();
         let scene_idx = p.scene_idx;
         let frame_count = p.frame_count;
         join_set.spawn(async move {
             let _permit = sem_c.acquire_owned().await?;
             run_konva_scene_export(
                 &tools_c,
+                &out_dir_c,
                 &scene_c,
                 &cues_c,
                 fps,
@@ -704,7 +706,9 @@ pub async fn render_scene_plan_to_video(
     let captions_srt_c = captions_srt.clone();
     let final_mp4_c = final_mp4.clone();
 
-    let _concat_report = tokio::task::spawn_blocking(move || -> Result<ConcatReport> {
+    let out_dir_log = output_dir.to_path_buf();
+
+    let (concat_report, mux_cmd, mux_exit, mux_stderr) = tokio::task::spawn_blocking(move || -> Result<(ConcatReport, String, Option<i32>, String)> {
         let report = concat_clips_with_fallback(
             &ffmpeg,
             &ffprobe,
@@ -746,20 +750,55 @@ pub async fn render_scene_plan_to_video(
             "+faststart",
             &final_mp4_c.to_string_lossy(),
         ];
+        let mux_cmd = format!("{} {}", ffmpeg.display(), mux_args.join(" "));
         let mux_out = Command::new(&ffmpeg).args(mux_args).output()?;
+        let mux_exit = mux_out.status.code();
+        let mux_stderr = String::from_utf8_lossy(&mux_out.stderr).trim().to_string();
         let mux_len = std::fs::metadata(&final_mp4_c).map(|m| m.len()).unwrap_or(0);
         if !mux_out.status.success() || mux_len == 0 {
             let free_bytes = query_free_disk_bytes(final_mp4_c.parent().unwrap_or_else(|| Path::new(".")));
             return Err(anyhow!(
-                "ffmpeg final mux failed: exit_code={:?}, out_bytes={mux_len}, free_disk_bytes={free_bytes:?}, stderr=\"{}\", stdout=\"{}\"",
-                mux_out.status.code(),
-                String::from_utf8_lossy(&mux_out.stderr).trim(),
+                "ffmpeg final mux failed: exit_code={mux_exit:?}, out_bytes={mux_len}, free_disk_bytes={free_bytes:?}, stderr=\"{mux_stderr}\", stdout=\"{}\"",
                 String::from_utf8_lossy(&mux_out.stdout).trim(),
             ));
         }
-        Ok(report)
+        Ok((report, mux_cmd, mux_exit, mux_stderr))
     })
     .await??;
+
+    append_run_log(
+        &out_dir_log,
+        PipelineLogEntry {
+            timestamp: db::now_rfc3339(),
+            level: if concat_report.fallback_used { "warn" } else { "info" }.to_string(),
+            stage: "narration_and_render".to_string(),
+            message: format!(
+                "FFmpeg concat {} ({} clips, free_disk_bytes={:?}; streams=[{}])",
+                if concat_report.fallback_used { "used re-encode fallback" } else { "stream-copy succeeded" },
+                concat_report.clip_streams.len(),
+                concat_report.free_disk_bytes,
+                concat_report.clip_streams.join("; "),
+            ),
+            command: Some(concat_report.fallback_cmd.unwrap_or(concat_report.stream_copy_cmd)),
+            exit_code: concat_report.fallback_exit.or(concat_report.stream_copy_exit),
+            stderr: concat_report
+                .fallback_stderr
+                .filter(|s| !s.is_empty())
+                .or_else(|| (!concat_report.stream_copy_stderr.is_empty()).then_some(concat_report.stream_copy_stderr)),
+        },
+    );
+    append_run_log(
+        &out_dir_log,
+        PipelineLogEntry {
+            timestamp: db::now_rfc3339(),
+            level: "info".to_string(),
+            stage: "narration_and_render".to_string(),
+            message: "FFmpeg final MP4 + AAC + SRT mux completed.".to_string(),
+            command: Some(mux_cmd),
+            exit_code: mux_exit,
+            stderr: (!mux_stderr.is_empty()).then_some(mux_stderr),
+        },
+    );
 
     // 4. Verify exported video streams using ffprobe
     let tools_probe = tools.clone();
@@ -847,6 +886,7 @@ pub async fn render_scene_plan_to_video(
 
 async fn run_konva_scene_export(
     tools: &ToolPaths,
+    output_dir: &Path,
     scene: &SceneSpec,
     cues: &[SentenceCue],
     fps: u32,
@@ -876,6 +916,17 @@ async fn run_konva_scene_export(
     };
     tokio::fs::write(&job_path, serde_json::to_string_pretty(&job)?).await?;
 
+    let mut cmd_parts = vec![tools.node.to_string_lossy().into_owned(), "--expose-gc".to_string()];
+    if tools.use_tsx {
+        cmd_parts.push(tools.tsx_cli.to_string_lossy().into_owned());
+    }
+    cmd_parts.push(tools.render_script.to_string_lossy().into_owned());
+    cmd_parts.push("--mode".to_string());
+    cmd_parts.push("render".to_string());
+    cmd_parts.push("--input".to_string());
+    cmd_parts.push(job_path.to_string_lossy().into_owned());
+    let cmd_str = cmd_parts.join(" ");
+
     let tools_c = tools.clone();
     let job_path_c = job_path.clone();
     let out = tokio::task::spawn_blocking(move || {
@@ -894,15 +945,42 @@ async fn run_konva_scene_export(
     .await??;
 
     let _ = tokio::fs::remove_file(&job_path).await;
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
 
     if !out.status.success() {
+        append_run_log(
+            output_dir,
+            PipelineLogEntry {
+                timestamp: db::now_rfc3339(),
+                level: "error".to_string(),
+                stage: "narration_and_render".to_string(),
+                message: format!("Konva clip export failed for '{}'", scene.scene_id),
+                command: Some(cmd_str),
+                exit_code: out.status.code(),
+                stderr: Some(if stderr.is_empty() { stdout.clone() } else { stderr.clone() }),
+            },
+        );
         return Err(anyhow!(
-            "Konva clip export failed for '{}': {}\n{}",
+            "Konva clip export failed for '{}' (exit_code={:?}): {}\n{}",
             scene.scene_id,
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
+            out.status.code(),
+            stdout,
+            stderr
         ));
     }
+    append_run_log(
+        output_dir,
+        PipelineLogEntry {
+            timestamp: db::now_rfc3339(),
+            level: "info".to_string(),
+            stage: "narration_and_render".to_string(),
+            message: format!("Rendered scene clip '{}' ({frame_count} frames).", scene.scene_id),
+            command: Some(cmd_str),
+            exit_code: out.status.code(),
+            stderr: (!stderr.is_empty()).then_some(stderr),
+        },
+    );
     Ok(())
 }
 

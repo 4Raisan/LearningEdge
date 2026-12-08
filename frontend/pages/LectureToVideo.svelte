@@ -19,7 +19,7 @@
       settings.videoTheme = id;
     }
   });
-  import { invokeTauri, isTauriRuntime, resolveVideoUrl, type RunArtifactsBundle } from "../lib/tauriApi";
+  import { invokeTauri, isTauriRuntime, resolveVideoUrl, type PipelineLogEntry, type RunArtifactsBundle } from "../lib/tauriApi";
   interface LectureItem {
     id: string;
     runId?: string;
@@ -39,7 +39,10 @@
     coverage?: RunArtifactsBundle["coverage_report"];
     requiredPoints?: { id: string; title: string }[];
     exportedIds?: string[];
+    logs?: PipelineLogEntry[];
   }
+  let terminalOpen = $state(false);
+  let logsCopied = $state(false);
 
   // Recents list - starts empty per strict constraint (no mock data/sample items)
   let history = $state<LectureItem[]>([]);
@@ -92,7 +95,10 @@
 
   async function pollRun(id: string, run_id: string) {
     while (true) {
-      const { run, video_manifest, coverage_report, verified_notes } = await invokeTauri<RunArtifactsBundle>("get_run_artifacts", { runId: run_id });
+      const [{ run, video_manifest, coverage_report, verified_notes }, runLogs] = await Promise.all([
+        invokeTauri<RunArtifactsBundle>("get_run_artifacts", { runId: run_id }),
+        invokeTauri<PipelineLogEntry[]>("get_run_logs", { runId: run_id }).catch(() => [] as PipelineLogEntry[]),
+      ]);
       updateItem(id, {
         runId: run_id,
         status: run.status,
@@ -103,6 +109,7 @@
         exportedIds: video_manifest?.trace_index.filter(entry =>
           entry.video_segments.some(segment => segment.end_ms > segment.start_ms)
         ).map(entry => entry.note_point_id),
+        logs: runLogs,
       });
       if (run.status === "completed" || run.status === "held_for_review") {
         if (video_manifest?.video_path) {
@@ -117,9 +124,42 @@
         }
         return;
       }
-      if (run.status === "failed") return;
+      if (run.status === "failed") {
+        terminalOpen = true;
+        return;
+      }
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
+  }
+
+  async function handleRetryFailedRun() {
+    if (!current?.runId || isGenerating) return;
+    const targetId = current.id;
+    const targetRunId = current.runId;
+    try {
+      updateItem(targetId, { status: "queued", stage: "queued", error: null });
+      await invokeTauri("retry_failed_run", { runId: targetRunId });
+      await pollRun(targetId, targetRunId);
+    } catch (error) {
+      updateItem(targetId, { status: "failed", error: String(error) });
+    }
+  }
+
+  async function copyLogs() {
+    const entries = current?.logs ?? [];
+    const text = entries
+      .map((l) => {
+        const parts = [`[${l.timestamp}] [${l.level.toUpperCase()}] [${l.stage}] ${l.message}`];
+        if (l.command) parts.push(`  $ ${l.command}`);
+        if (l.exit_code !== undefined && l.exit_code !== null) parts.push(`  exit=${l.exit_code}`);
+        if (l.stderr) parts.push(`  stderr: ${l.stderr}`);
+        return parts.join("\n");
+      })
+      .join("\n");
+    if (!text) return;
+    await navigator.clipboard?.writeText(text).catch(() => {});
+    logsCopied = true;
+    setTimeout(() => (logsCopied = false), 1500);
   }
 
   async function trackVideo(id: string, content: string) {
@@ -483,9 +523,21 @@
         <h2>Video Portal</h2>
         <p class="area-subtitle">Watch the generated explainer</p>
       </div>
-      <div class="portal-status-pill" class:active={isGenerating} role="status">
-        <span class="status-indicator-dot"></span>
-        <span>{current?.status.replaceAll("_", " ") ?? "Ready"}</span>
+      <div class="portal-header-actions">
+        {#if current?.runId}
+          <button
+            type="button"
+            class="terminal-toggle-btn"
+            class:active={terminalOpen}
+            onclick={() => (terminalOpen = !terminalOpen)}
+          >
+            Terminal ({current?.logs?.length ?? 0})
+          </button>
+        {/if}
+        <div class="portal-status-pill" class:active={isGenerating} role="status">
+          <span class="status-indicator-dot"></span>
+          <span>{current?.status.replaceAll("_", " ") ?? "Ready"}</span>
+        </div>
       </div>
     </div>
 
@@ -509,7 +561,53 @@
     </div>
 
     {#if current?.error}
-      <p class="generation-error" role="alert">{current.error}</p>
+      <div class="generation-error" role="alert">
+        <span>{current.error}</span>
+        {#if current.status === "failed" && current.runId && !isGenerating}
+          <button type="button" class="retry-failed-btn" onclick={handleRetryFailedRun}>
+            Retry from failed step
+          </button>
+        {/if}
+      </div>
+    {/if}
+    {#if terminalOpen && current?.runId}
+      <div class="pipeline-terminal" role="log" aria-label="Pipeline execution logs">
+        <div class="terminal-head">
+          <strong>Pipeline Terminal · {current.runId}</strong>
+          <div class="terminal-head-actions">
+            <button type="button" class="terminal-mini-btn" onclick={copyLogs}>
+              {logsCopied ? "Copied" : "Copy"}
+            </button>
+            <button type="button" class="terminal-mini-btn" onclick={() => (terminalOpen = false)}>
+              Close
+            </button>
+          </div>
+        </div>
+        <div class="terminal-body">
+          {#if (current.logs?.length ?? 0) === 0}
+            <div class="terminal-empty">No pipeline logs recorded yet.</div>
+          {:else}
+            {#each current.logs ?? [] as entry}
+              <div class="log-row" class:log-error={entry.level === "error"} class:log-warn={entry.level === "warn"}>
+                <div class="log-meta">
+                  <span class="log-time">{entry.timestamp.slice(11, 19)}</span>
+                  <span class="log-stage">{entry.stage}</span>
+                  {#if entry.exit_code !== undefined && entry.exit_code !== null}
+                    <span class="log-exit">exit {entry.exit_code}</span>
+                  {/if}
+                </div>
+                <div class="log-msg">{entry.message}</div>
+                {#if entry.command}
+                  <pre class="log-cmd">$ {entry.command}</pre>
+                {/if}
+                {#if entry.stderr}
+                  <pre class="log-stderr">{entry.stderr}</pre>
+                {/if}
+              </div>
+            {/each}
+          {/if}
+        </div>
+      </div>
     {/if}
     {#if current?.durationMs}
       <p class="area-subtitle">Video length · {(current.durationMs / 1000).toFixed(1)} seconds</p>
@@ -1126,8 +1224,157 @@
   }
 
   .generation-error {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
     color: #ffb3b3;
     overflow-wrap: anywhere;
+  }
+
+  .retry-failed-btn {
+    flex: none;
+    padding: 5px 12px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 179, 179, 0.35);
+    background: #991b1b;
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .retry-failed-btn:hover {
+    background: #b91c1c;
+  }
+
+  .portal-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .terminal-toggle-btn {
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    background: #141414;
+    color: #cbd5e1;
+    border: 1px solid #334155;
+    cursor: pointer;
+  }
+
+  .terminal-toggle-btn.active {
+    background: #1e293b;
+    color: #ffffff;
+    border-color: #60a5fa;
+  }
+
+  .pipeline-terminal {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid #2b3440;
+    border-radius: 8px;
+    background: #090d14;
+    max-height: 220px;
+    overflow: hidden;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+  }
+
+  .terminal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 10px;
+    background: #111827;
+    border-bottom: 1px solid #2b3440;
+    color: #e2e8f0;
+  }
+
+  .terminal-head-actions {
+    display: flex;
+    gap: 6px;
+  }
+
+  .terminal-mini-btn {
+    padding: 2px 8px;
+    border-radius: 4px;
+    border: 1px solid #334155;
+    background: #1e293b;
+    color: #e2e8f0;
+    font-size: 11px;
+    cursor: pointer;
+  }
+
+  .terminal-body {
+    overflow: auto;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .terminal-empty {
+    color: #64748b;
+  }
+
+  .log-row {
+    border-left: 2px solid #334155;
+    padding-left: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .log-row.log-warn {
+    border-left-color: #f59e0b;
+  }
+
+  .log-row.log-error {
+    border-left-color: #ef4444;
+  }
+
+  .log-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: #94a3b8;
+  }
+
+  .log-stage {
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: #1e293b;
+    color: #93c5fd;
+  }
+
+  .log-exit {
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: #3f1d1d;
+    color: #fca5a5;
+  }
+
+  .log-msg {
+    color: #e2e8f0;
+  }
+
+  .log-cmd, .log-stderr {
+    margin: 2px 0 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 10.5px;
+  }
+
+  .log-cmd {
+    color: #93c5fd;
+  }
+
+  .log-stderr {
+    color: #fca5a5;
   }
 
   .output-path {

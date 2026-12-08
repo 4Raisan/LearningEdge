@@ -586,6 +586,20 @@ pub struct PipelineRunRecord {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PipelineLogEntry {
+    pub timestamp: String,
+    pub level: String,
+    pub stage: String,
+    pub message: String,
+    #[serde(default)]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub exit_code: Option<i32>,
+    #[serde(default)]
+    pub stderr: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunArtifactsBundle {
     pub run: PipelineRunRecord,
     pub prepared_sources: Option<PreparedSources>,

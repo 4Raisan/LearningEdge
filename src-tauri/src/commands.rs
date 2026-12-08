@@ -7,11 +7,13 @@ use crate::credentials;
 use crate::db;
 use crate::kg;
 use crate::models::{
-    CoverageReport, DreamSuggestion, KnowledgeGraphSnapshot, ModelCapabilities, PipelineRunRecord,
-    PresetConfig, RunArtifactsBundle, ScenePlan, SourceSearchHit, StageProviderKind,
-    TranscriptFixture, TranscriptSegment, VerifiedNotes,
+    CoverageReport, DreamSuggestion, KnowledgeGraphSnapshot, ModelCapabilities, PipelineLogEntry,
+    PipelineRunRecord, PresetConfig, RunArtifactsBundle, ScenePlan, SourceSearchHit,
+    StageProviderKind, TranscriptFixture, TranscriptSegment, VerifiedNotes,
 };
-use crate::pipeline::orchestrator::{create_pipeline_run, load_run_artifacts_bundle};
+use crate::pipeline::orchestrator::{
+    append_run_log, create_pipeline_run, load_run_artifacts_bundle, read_run_logs,
+};
 use crate::providers::text::{build_text_provider, merge_repaired_scenes};
 use crate::providers::known_model_capabilities;
 use crate::providers::narration::list_windows_voices;
@@ -342,6 +344,97 @@ pub async fn get_run_artifacts(
     load_run_artifacts_bundle(&state.pool, &run_id)
         .await
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn get_run_logs(
+    state: State<'_, AppState>,
+    run_id: String,
+) -> Result<Vec<PipelineLogEntry>, String> {
+    let run = db::get_pipeline_run(&state.pool, &run_id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("Run '{run_id}' not found"))?;
+    Ok(read_run_logs(std::path::Path::new(&run.output_dir)))
+}
+
+#[tauri::command]
+pub async fn retry_failed_run(
+    state: State<'_, AppState>,
+    run_id: String,
+) -> Result<PipelineRunRecord, String> {
+    let run = db::get_pipeline_run(&state.pool, &run_id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("Run '{run_id}' not found"))?;
+    if run.status == "running" || run.status == "queued" {
+        return Err(format!("Run '{run_id}' is already {}.", run.status));
+    }
+
+    let failed_stage = run
+        .current_stage
+        .clone()
+        .unwrap_or_else(|| "failed".to_string());
+    db::update_run_status(
+        &state.pool,
+        &run_id,
+        "queued",
+        Some("queued"),
+        None,
+        None,
+        None,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let out_dir = PathBuf::from(&run.output_dir);
+    append_run_log(
+        &out_dir,
+        PipelineLogEntry {
+            timestamp: db::now_rfc3339(),
+            level: "info".to_string(),
+            stage: "retry".to_string(),
+            message: format!("Retrying run from '{failed_stage}' while reusing cached notes, scene plan, audio, and rendered clips."),
+            command: None,
+            exit_code: None,
+            stderr: None,
+        },
+    );
+
+    let text_path = out_dir.join("lecture-text.json");
+    let is_text_run = text_path.is_file();
+    let transcript_path = state
+        .tools
+        .project_root
+        .join("fixtures")
+        .join("cpu_caching_lecture.json");
+    let slides_path = state
+        .tools
+        .project_root
+        .join("fixtures")
+        .join("cpu_caching_slides.json");
+
+    enqueue_pipeline_job(
+        &state.pool,
+        PipelineJob {
+            run_id: run_id.clone(),
+            transcript_path: if is_text_run {
+                text_path
+            } else {
+                transcript_path
+            }
+            .to_string_lossy()
+            .into_owned(),
+            slides_path: (!is_text_run).then(|| slides_path.to_string_lossy().into_owned()),
+        },
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+
+    db::get_pipeline_run(&state.pool, &run_id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("Run '{run_id}' disappeared after retry"))
 }
 
 #[tauri::command]

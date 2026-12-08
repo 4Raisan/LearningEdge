@@ -115,6 +115,16 @@ export interface VideoManifest {
   }>;
 }
 
+export interface PipelineLogEntry {
+  timestamp: string;
+  level: string;
+  stage: string;
+  message: string;
+  command?: string | null;
+  exit_code?: number | null;
+  stderr?: string | null;
+}
+
 export interface RunArtifactsBundle {
   run: PipelineRunRecord;
   verified_notes?: VerifiedNotes | null;

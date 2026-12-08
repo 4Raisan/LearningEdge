@@ -3,14 +3,14 @@ use apalis::prelude::*;
 use apalis_sqlite::SqliteStorage;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tracing::{error, info, warn};
 
 use crate::db;
 use crate::kg;
-use crate::models::PipelineRunRecord;
-use crate::pipeline::orchestrator::{execute_pipeline_run, load_run_artifacts_bundle};
+use crate::models::{PipelineLogEntry, PipelineRunRecord};
+use crate::pipeline::orchestrator::{append_run_log, execute_pipeline_run, load_run_artifacts_bundle};
 use crate::sidecars::ToolPaths;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -61,6 +61,20 @@ async fn handle_pipeline_job(
         }
         Err(err) => {
             error!("Apalis run {} failed: {err:#}", job.run_id);
+            if let Ok(Some(run_rec)) = db::get_pipeline_run(&data.pool, &job.run_id).await {
+                append_run_log(
+                    Path::new(&run_rec.output_dir),
+                    PipelineLogEntry {
+                        timestamp: db::now_rfc3339(),
+                        level: "error".to_string(),
+                        stage: run_rec.current_stage.unwrap_or_else(|| "failed".to_string()),
+                        message: err.to_string(),
+                        command: None,
+                        exit_code: None,
+                        stderr: Some(format!("{err:#}")),
+                    },
+                );
+            }
             let _ = db::update_run_status(
                 &data.pool,
                 &job.run_id,

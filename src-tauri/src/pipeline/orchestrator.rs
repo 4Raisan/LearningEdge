@@ -5,8 +5,9 @@ use std::time::Instant;
 
 use crate::db;
 use crate::models::{
-    BenchmarkMetrics, NarrationProviderKind, PipelineRunRecord, PreparedSources, PresetConfig,
-    RunArtifactsBundle, ScenePlan, StageTimingMetric, VerifiedNotes,
+    BenchmarkMetrics, CoverageReport, NarrationProviderKind, PipelineLogEntry, PipelineRunRecord,
+    PreparedSources, PresetConfig, RunArtifactsBundle, ScenePlan, StageTimingMetric,
+    VerifiedNotes,
 };
 use crate::pipeline::coverage::verify_scene_plan_coverage;
 use crate::pipeline::ingest::{prepare_sources_from_files, sha256_hex};
@@ -111,6 +112,33 @@ async fn load_cached_json<T: serde::de::DeserializeOwned>(
     Ok(None)
 }
 
+pub fn append_run_log(out_dir: &Path, entry: PipelineLogEntry) {
+    if let Err(err) = (|| -> Result<()> {
+        std::fs::create_dir_all(out_dir)?;
+        let log_path = out_dir.join("pipeline.log");
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log_path)?;
+        let line = serde_json::to_string(&entry)?;
+        writeln!(f, "{line}")?;
+        Ok(())
+    })() {
+        tracing::warn!("Failed to append pipeline log in {}: {err}", out_dir.display());
+    }
+}
+
+pub fn read_run_logs(out_dir: &Path) -> Vec<PipelineLogEntry> {
+    let log_path = out_dir.join("pipeline.log");
+    let Ok(raw) = std::fs::read_to_string(log_path) else {
+        return Vec::new();
+    };
+    raw.lines()
+        .filter_map(|line| serde_json::from_str::<PipelineLogEntry>(line.trim()).ok())
+        .collect()
+}
+
 pub async fn execute_pipeline_run(
     pool: &SqlitePool,
     tools: &ToolPaths,
@@ -127,6 +155,18 @@ pub async fn execute_pipeline_run(
 
     let overall_start = Instant::now();
     let mut stage_metrics = Vec::new();
+    append_run_log(
+        out_dir,
+        PipelineLogEntry {
+            timestamp: db::now_rfc3339(),
+            level: "info".to_string(),
+            stage: "ingest".to_string(),
+            message: format!("Starting pipeline run '{run_id}' (theme='{}').", preset.video_theme),
+            command: None,
+            exit_code: None,
+            stderr: None,
+        },
+    );
 
     // Stage 1: Ingest sources
     db::update_run_status(pool, run_id, "running", Some("ingest"), None, None, None).await?;
@@ -143,11 +183,24 @@ pub async fn execute_pipeline_run(
         "{}",
     )
     .await?;
+    let ingest_ms = t0.elapsed().as_millis() as u64;
     stage_metrics.push(StageTimingMetric {
         stage: "ingest".to_string(),
-        duration_ms: t0.elapsed().as_millis() as u64,
+        duration_ms: ingest_ms,
         reused: false,
     });
+    append_run_log(
+        out_dir,
+        PipelineLogEntry {
+            timestamp: db::now_rfc3339(),
+            level: "info".to_string(),
+            stage: "ingest".to_string(),
+            message: format!("Ingested {} transcript segments in {ingest_ms}ms.", prepared.transcript_segments.len()),
+            command: None,
+            exit_code: None,
+            stderr: None,
+        },
+    );
 
     // Stage 2: Generate notes (reusable by source_hash + notes_stage settings + note_depth)
     db::update_run_status(pool, run_id, "running", Some("notes"), None, None, None).await?;
@@ -189,11 +242,28 @@ pub async fn execute_pipeline_run(
             .await?;
             (generated, false)
         };
+    let notes_ms = t1.elapsed().as_millis() as u64;
     stage_metrics.push(StageTimingMetric {
         stage: "notes".to_string(),
-        duration_ms: t1.elapsed().as_millis() as u64,
+        duration_ms: notes_ms,
         reused: notes_reused,
     });
+    append_run_log(
+        out_dir,
+        PipelineLogEntry {
+            timestamp: db::now_rfc3339(),
+            level: "info".to_string(),
+            stage: "notes".to_string(),
+            message: format!(
+                "Notes stage {} ({} points, {notes_ms}ms).",
+                if notes_reused { "reused from cache" } else { "generated" },
+                notes_draft.points.len()
+            ),
+            command: None,
+            exit_code: None,
+            stderr: None,
+        },
+    );
 
     // Stage 3: Verify notes against sources
     db::update_run_status(pool, run_id, "running", Some("verify_notes"), None, None, None).await?;
@@ -226,11 +296,27 @@ pub async fn execute_pipeline_run(
         .await?;
         (verified, false)
     };
+    let verify_ms = t2.elapsed().as_millis() as u64;
     stage_metrics.push(StageTimingMetric {
         stage: "verify_notes".to_string(),
-        duration_ms: t2.elapsed().as_millis() as u64,
+        duration_ms: verify_ms,
         reused: verify_reused,
     });
+    append_run_log(
+        out_dir,
+        PipelineLogEntry {
+            timestamp: db::now_rfc3339(),
+            level: "info".to_string(),
+            stage: "verify_notes".to_string(),
+            message: format!(
+                "Verify notes stage {} ({verify_ms}ms).",
+                if verify_reused { "reused from cache" } else { "completed" }
+            ),
+            command: None,
+            exit_code: None,
+            stderr: None,
+        },
+    );
 
     if !verified_notes.verification_passed {
         let reason = verified_notes.flags.first()
@@ -295,36 +381,87 @@ pub async fn execute_pipeline_run(
             (plan, false)
         }
     };
+    let plan_ms = t3.elapsed().as_millis() as u64;
     stage_metrics.push(StageTimingMetric {
         stage: "scene_plan".to_string(),
-        duration_ms: t3.elapsed().as_millis() as u64,
+        duration_ms: plan_ms,
         reused: plan_reused,
     });
+    append_run_log(
+        out_dir,
+        PipelineLogEntry {
+            timestamp: db::now_rfc3339(),
+            level: "info".to_string(),
+            stage: "scene_plan".to_string(),
+            message: format!(
+                "Scene plan stage {} ({} scenes, {plan_ms}ms).",
+                if plan_reused { "reused from cache" } else { "generated" },
+                scene_plan.scenes.len()
+            ),
+            command: None,
+            exit_code: None,
+            stderr: None,
+        },
+    );
 
-    // Stage 5: Two-phase Coverage Check
+    // Stage 5: Two-phase Coverage Check (cached by verified_notes + scene_plan + coverage_stage)
     db::update_run_status(pool, run_id, "running", Some("coverage_check"), None, None, None).await?;
     let t4 = Instant::now();
+    let cov_input_hash = sha256_hex(
+        serde_json::to_string(&serde_json::json!({
+            "verify_hash": &verify_input_hash,
+            "scene_plan": &scene_plan,
+            "stage": &preset.coverage_stage,
+            "offline_only": preset.offline_only
+        }))?
+        .as_bytes(),
+    );
     let coverage_provider = build_text_provider(preset.offline_only, &preset.coverage_stage)?;
-    let coverage_report =
-        verify_scene_plan_coverage(&verified_notes, &scene_plan, Some(coverage_provider.as_ref()))
-            .await?;
+    let (coverage_report, coverage_reused) = if let Some(cached) =
+        load_cached_json::<CoverageReport>(pool, run_id, "coverage_check", &cov_input_hash).await?
+    {
+        (cached, true)
+    } else {
+        let report =
+            verify_scene_plan_coverage(&verified_notes, &scene_plan, Some(coverage_provider.as_ref()))
+                .await?;
+        let coverage_path = out_dir.join("coverage_report.json");
+        tokio::fs::write(&coverage_path, serde_json::to_string_pretty(&report)?).await?;
+        db::upsert_stage_artifact(
+            pool,
+            run_id,
+            "coverage_check",
+            &cov_input_hash,
+            &coverage_path.to_string_lossy(),
+            "{}",
+        )
+        .await?;
+        (report, false)
+    };
     let coverage_path = out_dir.join("coverage_report.json");
-    tokio::fs::write(&coverage_path, serde_json::to_string_pretty(&coverage_report)?).await?;
-    let cov_hash = sha256_hex(serde_json::to_string(&coverage_report)?.as_bytes());
-    db::upsert_stage_artifact(
-        pool,
-        run_id,
-        "coverage_check",
-        &cov_hash,
-        &coverage_path.to_string_lossy(),
-        "{}",
-    )
-    .await?;
+    let cov_ms = t4.elapsed().as_millis() as u64;
     stage_metrics.push(StageTimingMetric {
         stage: "coverage_check".to_string(),
-        duration_ms: t4.elapsed().as_millis() as u64,
-        reused: false,
+        duration_ms: cov_ms,
+        reused: coverage_reused,
     });
+    append_run_log(
+        out_dir,
+        PipelineLogEntry {
+            timestamp: db::now_rfc3339(),
+            level: "info".to_string(),
+            stage: "coverage_check".to_string(),
+            message: format!(
+                "Coverage check {} (passed={}, issues={}, {cov_ms}ms).",
+                if coverage_reused { "reused from cache" } else { "completed" },
+                coverage_report.passed,
+                coverage_report.issues.len()
+            ),
+            command: None,
+            exit_code: None,
+            stderr: None,
+        },
+    );
 
     if !coverage_report.passed {
         let held_reason = coverage_report
@@ -399,11 +536,27 @@ pub async fn execute_pipeline_run(
         out_dir,
     )
     .await?;
+    let render_ms = t5.elapsed().as_millis() as u64;
     stage_metrics.push(StageTimingMetric {
         stage: "narration_and_render".to_string(),
-        duration_ms: t5.elapsed().as_millis() as u64,
+        duration_ms: render_ms,
         reused: false,
     });
+    append_run_log(
+        out_dir,
+        PipelineLogEntry {
+            timestamp: db::now_rfc3339(),
+            level: "info".to_string(),
+            stage: "narration_and_render".to_string(),
+            message: format!(
+                "Narration and render completed in {render_ms}ms (reused_audio={}, reused_clips={}).",
+                render_stats.reused_audio_count, render_stats.reused_clip_count
+            ),
+            command: None,
+            exit_code: None,
+            stderr: None,
+        },
+    );
 
     db::update_run_status(pool, run_id, "running", Some("verify_export"), None, None, None).await?;
     let mut final_plan: ScenePlan = serde_json::from_slice(&tokio::fs::read(out_dir.join("paginated_scene_plan.json")).await?)?;
@@ -438,6 +591,18 @@ pub async fn execute_pipeline_run(
         Some(&metrics_json),
     )
     .await?;
+    append_run_log(
+        out_dir,
+        PipelineLogEntry {
+            timestamp: db::now_rfc3339(),
+            level: "info".to_string(),
+            stage: "completed".to_string(),
+            message: format!("Pipeline run completed in {}ms.", metrics.total_duration_ms),
+            command: None,
+            exit_code: None,
+            stderr: None,
+        },
+    );
 
     Ok(db::get_pipeline_run(pool, run_id).await?.unwrap())
 }
@@ -470,4 +635,111 @@ pub async fn load_run_artifacts_bundle(
         video_manifest: read_opt(out_dir.join("video_manifest.json")).await,
         benchmark_metrics: read_opt(out_dir.join("benchmark_metrics.json")).await,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[tokio::test]
+    async fn retry_failed_run_reuses_all_upstream_stages_with_zero_reexecution() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("retry_test.db");
+        let out_dir = dir.path().join("run_out");
+        let lecture_path = dir.path().join("mini_lecture.json");
+        std::fs::create_dir_all(&out_dir).unwrap();
+        std::fs::write(
+            &lecture_path,
+            serde_json::to_string_pretty(&serde_json::json!({
+                "lecture_id": "lec-retry-mini",
+                "title": "Git Local History",
+                "segments": [{
+                    "id": "seg-1",
+                    "start_ms": 0,
+                    "end_ms": 6000,
+                    "topic_id": "np-1",
+                    "topic_title": "Local Commits",
+                    "text": "Git stores commits locally because version control happens on your disk before syncing."
+                }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let pool = db::init_db(&db_path).await.unwrap();
+        let project_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let real_tools = crate::sidecars::resolve_tools(Some(&project_root)).unwrap();
+        let mut broken_tools = real_tools.clone();
+        broken_tools.ffmpeg = dir.path().join("missing_ffmpeg.exe");
+
+        let mut preset = PresetConfig::default();
+        preset.narration_provider = NarrationProviderKind::WindowsSapi;
+        preset.video_theme = "paper".to_string();
+        preset.width = 1280;
+        preset.height = 720;
+        preset.fps = 15;
+
+        let run_id = create_pipeline_run(&pool, "lec-retry-mini", &preset, &out_dir, None)
+            .await
+            .unwrap();
+
+        // Attempt 1: fails at narration_and_render due to missing node binary
+        let err = execute_pipeline_run(&pool, &broken_tools, &run_id, &lecture_path, None)
+            .await
+            .expect_err("expected Attempt 1 to fail at render stage");
+        append_run_log(
+            &out_dir,
+            PipelineLogEntry {
+                timestamp: db::now_rfc3339(),
+                level: "error".to_string(),
+                stage: "narration_and_render".to_string(),
+                message: err.to_string(),
+                command: None,
+                exit_code: None,
+                stderr: None,
+            },
+        );
+        db::update_run_status(
+            &pool,
+            &run_id,
+            "failed",
+            Some("failed"),
+            None,
+            Some(&err.to_string()),
+            None,
+        )
+        .await
+        .unwrap();
+
+        let logs_after_fail = read_run_logs(&out_dir);
+        assert!(logs_after_fail.iter().any(|l| l.level == "error"));
+
+        // Attempt 2: retry same run_id after fixing tool path; upstream stages must all report reused=true
+        db::update_run_status(&pool, &run_id, "queued", Some("queued"), None, None, None)
+            .await
+            .unwrap();
+        let completed = execute_pipeline_run(&pool, &real_tools, &run_id, &lecture_path, None)
+            .await
+            .expect("retry attempt 2 should complete cleanly");
+        assert_eq!(completed.status, "completed");
+
+        let bundle = load_run_artifacts_bundle(&pool, &run_id).await.unwrap();
+        let metrics = bundle.benchmark_metrics.expect("expected metrics");
+        for stage_name in ["notes", "verify_notes", "scene_plan", "coverage_check"] {
+            let st = metrics
+                .stages
+                .iter()
+                .find(|s| s.stage == stage_name)
+                .unwrap_or_else(|| panic!("missing stage {stage_name}"));
+            assert!(st.reused, "expected stage '{stage_name}' to be reused on retry");
+        }
+        assert!(metrics.reused_audio_count >= 1, "expected cached narration audio to be reused");
+
+        let final_logs = read_run_logs(&out_dir);
+        assert!(final_logs.iter().any(|l| l.message.contains("reused from cache")));
+    }
 }

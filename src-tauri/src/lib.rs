@@ -55,6 +55,8 @@ pub fn run() {
             commands::retry_run_with_scene_plan,
             commands::repair_run_coverage_gaps,
             commands::get_run_artifacts,
+            commands::get_run_logs,
+            commands::retry_failed_run,
             commands::list_runs,
             commands::list_presets,
             commands::save_preset,
