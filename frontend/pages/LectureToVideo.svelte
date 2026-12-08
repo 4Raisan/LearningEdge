@@ -7,16 +7,41 @@
   $effect(()=>{saveSize("recents",recentWidth);saveSize("portal",portalWidth);localStorage.setItem("recents-collapsed",String(collapsed))});
   export function resetLayout(){collapsed=false;recentWidth=.14;portalWidth=.38}
 
-  import { DEFAULT_VIDEO_THEME_ID, normalizeVideoThemeId } from "../lib/renderer/theme";
+  import { defaultThemeForMode, type AppMode, type Preferences } from "../lib/studio";
+  import { DEFAULT_VIDEO_THEME_ID, normalizeVideoThemeId, resolveThemeTokens } from "../lib/renderer/theme";
   let portrait=$state(false);
-  let {settings=$bindable()}:{settings:import("../lib/studio").Preferences}=$props();
+  let {settings=$bindable()}:{settings:Preferences}=$props();
+  let appMode=$state<AppMode>(settings.mode === "creator" ? "creator" : "educator");
   const savedVideoTheme = settings.videoTheme ?? localStorage.getItem("video-theme");
-  let videoTheme=$state<string>(savedVideoTheme ? normalizeVideoThemeId(savedVideoTheme) : DEFAULT_VIDEO_THEME_ID);
+  let videoTheme=$state<string>(
+    savedVideoTheme ? normalizeVideoThemeId(savedVideoTheme) : defaultThemeForMode(appMode)
+  );
+  function switchAppMode(next: AppMode) {
+    if (next === appMode) return;
+    if (appMode === "educator") {
+      settings.educatorTheme = normalizeVideoThemeId(videoTheme);
+    } else {
+      settings.creatorTheme = normalizeVideoThemeId(videoTheme);
+    }
+    appMode = next;
+    settings.mode = next;
+    const candidate = next === "creator" ? settings.creatorTheme : settings.educatorTheme;
+    videoTheme = candidate ? normalizeVideoThemeId(candidate) : defaultThemeForMode(next);
+  }
   $effect(()=>{
     const id = normalizeVideoThemeId(videoTheme);
     localStorage.setItem("video-theme", id);
     if (settings.videoTheme !== id) {
       settings.videoTheme = id;
+    }
+    const kind = resolveThemeTokens(id).tokens.renderStyle ?? "explainer";
+    if (appMode === "creator" && kind === "story") {
+      settings.creatorTheme = id;
+    } else if (appMode === "educator" && kind === "explainer") {
+      settings.educatorTheme = id;
+    }
+    if (settings.mode !== appMode) {
+      settings.mode = appMode;
     }
   });
   import { invokeTauri, isTauriRuntime, resolveVideoUrl, type PipelineLogEntry, type RunArtifactsBundle } from "../lib/tauriApi";
@@ -165,7 +190,7 @@
   async function trackVideo(id: string, content: string) {
     try {
       if (!isTauriRuntime()) throw new Error("Open LearningEdge desktop to generate a video.");
-      const { run_id } = await invokeTauri<{ run_id: string }>("run_lecture_text", { lectureText: content, settings: { notes:settings.notes, video:settings.video, depth, auto_graph:autoGraph, sfx_enabled:sfxEnabled, portrait, video_theme:videoTheme } });
+      const { run_id } = await invokeTauri<{ run_id: string }>("run_lecture_text", { lectureText: content, settings: { app_mode: appMode, notes:settings.notes, video:settings.video, depth, auto_graph:autoGraph, sfx_enabled:sfxEnabled, portrait, video_theme:videoTheme } });
       updateItem(id, { runId: run_id });
       await pollRun(id, run_id);
     } catch (error) {
@@ -497,6 +522,28 @@
           <span class="metric-hint">Press <strong>Enter</strong> to submit · <strong>Shift+Enter</strong> for newline</span>
         </div>
 
+        <div class="mode-switch-row" role="group" aria-label="Workspace workflow mode">
+          <span class="mode-switch-label">Mode</span>
+          <div class="mode-segmented">
+            <button
+              type="button"
+              class="mode-btn"
+              class:active={appMode === "educator"}
+              aria-pressed={appMode === "educator"}
+              onclick={() => switchAppMode("educator")}
+            >Educator</button>
+            <button
+              type="button"
+              class="mode-btn"
+              class:active={appMode === "creator"}
+              aria-pressed={appMode === "creator"}
+              onclick={() => switchAppMode("creator")}
+            >Creator</button>
+          </div>
+          <span class="mode-hint">
+            {appMode === "creator" ? "Story stage · Character dialogue" : "Structured explainer · Slides & diagrams"}
+          </span>
+        </div>
         <div class="render-options"><label>Ratio <select bind:value={portrait}><option value={false}>16:9</option><option value={true}>9:16</option></select></label><ThemePicker bind:value={videoTheme}/><label class="depth">Note depth <select bind:value={depth}><option value="brief">Brief</option><option value="standard">Standard</option><option value="deep">Deep</option></select></label></div>
         <div class="input-actions">
           <ModelPicker label="Lecture video" bind:choice={settings.video}/>
@@ -1384,6 +1431,12 @@
 
   /* ---------------- Responsive Styles ---------------- */
   .lecture-screen > *{min-width:0}
+  .mode-switch-row{display:flex;align-items:center;gap:10px;margin:2px 0 6px;flex-wrap:wrap}
+  .mode-switch-label{font-size:13px;color:var(--muted,#9a9a9a)}
+  .mode-segmented{display:inline-flex;border:1px solid #334155;border-radius:7px;overflow:hidden;background:#0f172a}
+  .mode-btn{padding:4px 12px;font-size:12px;font-weight:600;border:0;background:transparent;color:#cbd5e1;cursor:pointer}
+  .mode-btn.active{background:#f8fafc;color:#0f172a}
+  .mode-hint{font-size:11.5px;color:var(--muted,#94a3b8)}
   .render-options,.input-actions{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap}.render-options{margin:4px 0 9px;font-size:13px}.render-options label,.input-actions label{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;max-width:100%}.render-options select{max-width:100%}
   .sidebar-header{gap:4px;flex-wrap:wrap}.fold{padding:2px 8px}.collapsed .sidebar :is(.title-with-count,.icon-btn,.history-content){display:none}.collapsed .sidebar-header{padding:8px 4px}.coverage-card{grid-column:1/-1;order:5;display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:0;padding:8px 12px;font-size:13px}.coverage-card progress{flex:1;min-width:60px}.coverage-card ul{max-height:60px;overflow:auto}
 

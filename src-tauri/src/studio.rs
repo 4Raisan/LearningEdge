@@ -63,6 +63,7 @@ fn default_voice() -> String { "en-US-AvaMultilingualNeural".to_string() }
 
 #[derive(Deserialize)]
 pub struct LectureSettings {
+    #[serde(default)] pub app_mode: crate::models::AppMode,
     #[serde(default)] pub portrait: bool,
     #[serde(default)] pub video_theme: String,
     #[serde(default = "default_graph")]
@@ -103,6 +104,23 @@ mod choice_tests {
         let gcfg = gem.config().expect("gemini config should succeed");
         assert_eq!(gcfg.provider, StageProviderKind::Gemini);
         assert!(gcfg.base_url.is_some());
+    }
+
+    #[test]
+    fn preset_and_lecture_settings_default_to_educator_and_support_creator() {
+        let ed = crate::models::PresetConfig::default();
+        assert_eq!(ed.app_mode, crate::models::AppMode::Educator);
+        assert_eq!(ed.narration_voice, "en-US-AvaMultilingualNeural");
+
+        let cr = crate::models::PresetConfig::creator_default();
+        assert_eq!(cr.app_mode, crate::models::AppMode::Creator);
+        assert_eq!(cr.video_theme, "whiteboard");
+        assert_eq!(cr.narration_voice, "mixed");
+
+        let parsed: LectureSettings = serde_json::from_str(
+            r#"{"notes":{"provider":"ollama","model":"qwen3:4b","thinking":"off"},"video":{"provider":"ollama","model":"qwen3:4b","thinking":"off"},"depth":"standard"}"#
+        ).unwrap();
+        assert_eq!(parsed.app_mode, crate::models::AppMode::Educator);
     }
 }
 

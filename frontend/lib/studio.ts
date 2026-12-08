@@ -1,4 +1,7 @@
-import { DEFAULT_VIDEO_THEME_ID, isKnownVideoTheme, normalizeVideoThemeId } from "./renderer/theme";
+import { DEFAULT_VIDEO_THEME_ID, isKnownVideoTheme, normalizeVideoThemeId, resolveThemeTokens } from "./renderer/theme";
+
+export type AppMode = "educator" | "creator";
+export type CreatorVoicePrefs = { kai: string; mira: string; narrator: string };
 
 export type Choice = {
   provider: "ollama" | "codex_cli" | "antigravity" | "open_ai" | "gemini";
@@ -7,8 +10,17 @@ export type Choice = {
   thinking: string;
 };
 export type Preferences = Record<"notes" | "video" | "knowledge", Choice> & {
+  mode?: AppMode;
   videoTheme?: string;
+  educatorTheme?: string;
+  creatorTheme?: string;
+  educatorVoice?: string;
+  creatorVoices?: CreatorVoicePrefs;
 };
+
+export function defaultThemeForMode(mode: AppMode): string {
+  return mode === "creator" ? "whiteboard" : DEFAULT_VIDEO_THEME_ID;
+}
 export type Available = Omit<Choice, "thinking"> & { levels: string[]; label?: string };
 export type Depth = "brief" | "standard" | "deep";
 export const THINKING_ORDER = ["off", "low", "medium", "high", "xhigh", "max"] as const;
@@ -119,6 +131,15 @@ export function preferences(): Preferences {
     notes: { ...local },
     video: { ...local },
     knowledge: { ...local },
+    mode: "educator",
+    educatorTheme: DEFAULT_VIDEO_THEME_ID,
+    creatorTheme: "whiteboard",
+    educatorVoice: "en-US-AvaMultilingualNeural",
+    creatorVoices: {
+      kai: "en-US-AndrewMultilingualNeural",
+      mira: "en-US-AvaMultilingualNeural",
+      narrator: "mixed",
+    },
   };
   try {
     const saved = JSON.parse(localStorage.getItem("studio-models") ?? "{}");
@@ -131,19 +152,55 @@ export function preferences(): Preferences {
         defaults[role] = normalizeChoice(saved[role]);
       }
     }
+    if (saved.mode === "creator" || saved.mode === "educator") {
+      defaults.mode = saved.mode;
+    }
+    if (typeof saved.educatorTheme === "string" && isKnownVideoTheme(saved.educatorTheme)) {
+      defaults.educatorTheme = normalizeVideoThemeId(saved.educatorTheme);
+    }
+    if (typeof saved.creatorTheme === "string" && isKnownVideoTheme(saved.creatorTheme)) {
+      defaults.creatorTheme = normalizeVideoThemeId(saved.creatorTheme);
+    }
+    if (typeof saved.educatorVoice === "string" && saved.educatorVoice.trim()) {
+      defaults.educatorVoice = saved.educatorVoice.trim();
+    }
+    if (saved.creatorVoices && typeof saved.creatorVoices === "object") {
+      defaults.creatorVoices = {
+        kai: typeof saved.creatorVoices.kai === "string" && saved.creatorVoices.kai.trim()
+          ? saved.creatorVoices.kai.trim()
+          : defaults.creatorVoices!.kai,
+        mira: typeof saved.creatorVoices.mira === "string" && saved.creatorVoices.mira.trim()
+          ? saved.creatorVoices.mira.trim()
+          : defaults.creatorVoices!.mira,
+        narrator: typeof saved.creatorVoices.narrator === "string" && saved.creatorVoices.narrator.trim()
+          ? saved.creatorVoices.narrator.trim()
+          : defaults.creatorVoices!.narrator,
+      };
+    }
+
     const rawTheme =
       typeof saved.videoTheme === "string" && saved.videoTheme.trim()
         ? saved.videoTheme.trim()
         : localStorage.getItem("video-theme")?.trim();
     if (rawTheme) {
       if (isKnownVideoTheme(rawTheme)) {
-        defaults.videoTheme = normalizeVideoThemeId(rawTheme);
+        const norm = normalizeVideoThemeId(rawTheme);
+        defaults.videoTheme = norm;
+        const resolvedStyle = resolveThemeTokens(norm).tokens.renderStyle ?? "explainer";
+        if (resolvedStyle === "story") {
+          defaults.creatorTheme = norm;
+        } else {
+          defaults.educatorTheme = norm;
+        }
       } else {
         console.warn(`[LearningEdge] Rejected unknown saved video theme "${rawTheme}"; reverting to "${DEFAULT_VIDEO_THEME_ID}".`);
         defaults.videoTheme = DEFAULT_VIDEO_THEME_ID;
       }
     } else {
-      defaults.videoTheme = DEFAULT_VIDEO_THEME_ID;
+      defaults.videoTheme =
+        defaults.mode === "creator"
+          ? (defaults.creatorTheme ?? "whiteboard")
+          : (defaults.educatorTheme ?? DEFAULT_VIDEO_THEME_ID);
     }
   } catch {
     /* Use the offline defaults when storage is unavailable. */

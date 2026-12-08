@@ -107,7 +107,14 @@ pub async fn enqueue_configured(pool: &SqlitePool, data_dir: &std::path::Path, l
         preset.auto_graph = settings.auto_graph;
         preset.sfx_enabled = settings.sfx_enabled;
         if settings.portrait { std::mem::swap(&mut preset.width, &mut preset.height); }
-        preset.video_theme = settings.video_theme;
+        preset.app_mode = settings.app_mode;
+        if preset.app_mode == crate::models::AppMode::Creator
+            && settings.video_theme.trim().is_empty()
+        {
+            preset.video_theme = "whiteboard".to_string();
+        } else {
+            preset.video_theme = settings.video_theme;
+        }
         if !settings.voice.trim().is_empty() {
             preset.narration_voice = settings.voice.trim().to_string();
         }

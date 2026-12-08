@@ -477,8 +477,18 @@ pub enum NarrationProviderKind {
     ModelAudio,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AppMode {
+    #[default]
+    Educator,
+    Creator,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PresetConfig {
+    #[serde(default)]
+    pub app_mode: AppMode,
     #[serde(default)] pub video_theme: String,
     #[serde(default = "default_true")]
     pub auto_graph: bool,
@@ -531,6 +541,7 @@ impl Default for PresetConfig {
             base_url: None,
         };
         Self {
+            app_mode: AppMode::Educator,
             auto_graph: true,
             video_theme: String::new(),
             id: "preset-local-default".to_string(),
@@ -551,6 +562,20 @@ impl Default for PresetConfig {
             fps: 30,
             width: 1280,
             height: 720,
+        }
+    }
+}
+
+impl PresetConfig {
+    pub fn creator_default() -> Self {
+        Self {
+            app_mode: AppMode::Creator,
+            id: "preset-creator-default".to_string(),
+            name: "Creator Story Default".to_string(),
+            video_theme: "whiteboard".to_string(),
+            structure_preference: "Character Dialogue + Visual Action + Cause and Effect".to_string(),
+            narration_voice: "mixed".to_string(),
+            ..Self::default()
         }
     }
 }

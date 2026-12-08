@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  defaultThemeForMode,
   groupAntigravityModels,
   normalizeChoice,
+  preferences,
   reconcileChoiceLevels,
   restoreVerifiedModels,
 } from "../frontend/lib/studio";
@@ -210,5 +212,39 @@ describe("Antigravity base model grouping & choice normalization", () => {
       "medium",
       "high",
     ]);
+  });
+
+  it("provides separate Educator and Creator mode defaults and preserves persisted preferences", () => {
+    expect(defaultThemeForMode("educator")).toBe("paper");
+    expect(defaultThemeForMode("creator")).toBe("whiteboard");
+
+    const store: Record<string, string> = {
+      "studio-models": JSON.stringify({
+        mode: "creator",
+        educatorTheme: "blueprint",
+        creatorTheme: "greek-myth",
+        creatorVoices: {
+          kai: "en-US-AndrewMultilingualNeural",
+          mira: "en-US-AvaMultilingualNeural",
+          narrator: "mixed",
+        },
+      }),
+    };
+    (globalThis as any).localStorage = {
+      getItem: (k: string) => (k in store ? store[k] : null),
+      setItem: (k: string, v: string) => {
+        store[k] = v;
+      },
+      removeItem: (k: string) => {
+        delete store[k];
+      },
+    };
+    const prefs = preferences();
+    expect(prefs.mode).toBe("creator");
+    expect(prefs.educatorTheme).toBe("blueprint");
+    expect(prefs.creatorTheme).toBe("greek-myth");
+    expect(prefs.videoTheme).toBe("greek-myth");
+    expect(prefs.creatorVoices?.kai).toBe("en-US-AndrewMultilingualNeural");
+    expect(prefs.creatorVoices?.narrator).toBe("mixed");
   });
 });
