@@ -135,6 +135,54 @@ pub enum SceneVisual {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StoryActor {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub role: String,
+    #[serde(default)]
+    pub pose: String,
+    #[serde(default)]
+    pub x_slot: Option<f64>,
+    #[serde(default)]
+    pub facing: Option<i8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StoryBeat {
+    #[serde(default)]
+    pub cue_index: usize,
+    #[serde(default)]
+    pub setting: String,
+    #[serde(default)]
+    pub action: String,
+    #[serde(default)]
+    pub prop: String,
+    #[serde(default)]
+    pub cause: String,
+    #[serde(default)]
+    pub effect: String,
+    #[serde(default)]
+    pub camera: String,
+    #[serde(default)]
+    pub actors: Vec<StoryActor>,
+    #[serde(default)]
+    pub plate_image_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StorySceneMeta {
+    #[serde(default)]
+    pub style_id: String,
+    #[serde(default)]
+    pub setting: String,
+    #[serde(default)]
+    pub cast: Vec<StoryActor>,
+    #[serde(default)]
+    pub beats: Vec<StoryBeat>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SceneSpec {
     pub scene_id: String,
     #[serde(default)]
@@ -157,6 +205,8 @@ pub struct SceneSpec {
     pub visual_layout: Option<String>,
     #[serde(default)]
     pub footer_note: Option<String>,
+    #[serde(default)]
+    pub story: Option<StorySceneMeta>,
 }
 
 fn default_one() -> usize {

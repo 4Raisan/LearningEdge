@@ -53,6 +53,7 @@ pub fn run() {
             commands::run_fixture_pipeline,
             commands::run_lecture_text,
             commands::retry_run_with_scene_plan,
+            commands::repair_run_coverage_gaps,
             commands::get_run_artifacts,
             commands::list_runs,
             commands::list_presets,

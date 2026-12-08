@@ -7,11 +7,12 @@ use crate::credentials;
 use crate::db;
 use crate::kg;
 use crate::models::{
-    DreamSuggestion, KnowledgeGraphSnapshot, ModelCapabilities, PipelineRunRecord, PresetConfig,
-    RunArtifactsBundle, ScenePlan, SourceSearchHit, StageProviderKind, TranscriptFixture,
-    TranscriptSegment,
+    CoverageReport, DreamSuggestion, KnowledgeGraphSnapshot, ModelCapabilities, PipelineRunRecord,
+    PresetConfig, RunArtifactsBundle, ScenePlan, SourceSearchHit, StageProviderKind,
+    TranscriptFixture, TranscriptSegment, VerifiedNotes,
 };
 use crate::pipeline::orchestrator::{create_pipeline_run, load_run_artifacts_bundle};
+use crate::providers::text::{build_text_provider, merge_repaired_scenes};
 use crate::providers::known_model_capabilities;
 use crate::providers::narration::list_windows_voices;
 use crate::sidecars::ToolPaths;
@@ -210,6 +211,117 @@ pub async fn retry_run_with_scene_plan(
         PipelineJob {
             run_id: run_id.clone(),
             transcript_path: if is_text_run { text_path } else { transcript_path }.to_string_lossy().into_owned(),
+            slides_path: (!is_text_run).then(|| slides_path.to_string_lossy().into_owned()),
+        },
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+
+    Ok(EnqueueFixtureResponse {
+        run_id,
+        status: "queued".to_string(),
+    })
+}
+
+#[tauri::command]
+pub async fn repair_run_coverage_gaps(
+    state: State<'_, AppState>,
+    run_id: String,
+) -> Result<EnqueueFixtureResponse, String> {
+    let run = db::get_pipeline_run(&state.pool, &run_id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Pipeline run not found".to_string())?;
+    let out_dir = PathBuf::from(&run.output_dir);
+    let preset: PresetConfig =
+        serde_json::from_str(&run.preset_snapshot_json).map_err(|e| format!("Invalid run preset: {e}"))?;
+
+    let verified_bytes = tokio::fs::read(out_dir.join("verified_notes.json"))
+        .await
+        .map_err(|e| format!("Failed to read verified notes: {e}"))?;
+    let verified_notes: VerifiedNotes = serde_json::from_slice(&verified_bytes)
+        .map_err(|e| format!("Invalid verified notes JSON: {e}"))?;
+
+    let plan_bytes = tokio::fs::read(out_dir.join("scene_plan.json"))
+        .await
+        .map_err(|e| format!("Failed to read scene plan: {e}"))?;
+    let existing_plan: ScenePlan = serde_json::from_slice(&plan_bytes)
+        .map_err(|e| format!("Invalid scene plan JSON: {e}"))?;
+
+    let coverage_bytes = tokio::fs::read(out_dir.join("coverage_report.json"))
+        .await
+        .map_err(|e| format!("Failed to read coverage report: {e}"))?;
+    let coverage_report: CoverageReport = serde_json::from_slice(&coverage_bytes)
+        .map_err(|e| format!("Invalid coverage report JSON: {e}"))?;
+
+    let covered_ids: std::collections::HashSet<&str> = existing_plan
+        .scenes
+        .iter()
+        .flat_map(|s| s.note_point_ids.iter().map(String::as_str))
+        .collect();
+    let issue_point_ids: std::collections::HashSet<&str> = coverage_report
+        .issues
+        .iter()
+        .map(|i| i.note_point_id.as_str())
+        .collect();
+
+    let missing_points: Vec<_> = verified_notes
+        .points
+        .iter()
+        .filter(|pt| {
+            issue_point_ids.contains(pt.id.as_str())
+                || (pt.required && !covered_ids.contains(pt.id.as_str()))
+        })
+        .cloned()
+        .collect();
+
+    if missing_points.is_empty() {
+        return Err("No missing or incomplete concepts remain to repair.".to_string());
+    }
+
+    let provider = build_text_provider(preset.offline_only, &preset.scene_plan_stage)
+        .map_err(|e| e.to_string())?;
+    let repaired = provider
+        .repair_missing_scenes(
+            &verified_notes,
+            &existing_plan,
+            &missing_points,
+            &coverage_report.issues,
+            &preset.video_theme,
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let merged_plan = merge_repaired_scenes(&existing_plan, repaired, &coverage_report.issues);
+    let patched_json = serde_json::to_string(&merged_plan).map_err(|e| e.to_string())?;
+    db::set_run_scene_plan_override(&state.pool, &run_id, Some(&patched_json), "queued")
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let text_path = out_dir.join("lecture-text.json");
+    let is_text_run = text_path.is_file();
+    let transcript_path = state
+        .tools
+        .project_root
+        .join("fixtures")
+        .join("cpu_caching_lecture.json");
+    let slides_path = state
+        .tools
+        .project_root
+        .join("fixtures")
+        .join("cpu_caching_slides.json");
+
+    enqueue_pipeline_job(
+        &state.pool,
+        PipelineJob {
+            run_id: run_id.clone(),
+            transcript_path: if is_text_run {
+                text_path
+            } else {
+                transcript_path
+            }
+            .to_string_lossy()
+            .into_owned(),
             slides_path: (!is_text_run).then(|| slides_path.to_string_lossy().into_owned()),
         },
     )

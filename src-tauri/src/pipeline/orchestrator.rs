@@ -259,12 +259,16 @@ pub async fn execute_pipeline_run(
         tokio::fs::write(&path, serde_json::to_string_pretty(&plan)?).await?;
         (plan, false)
     } else {
+        let normalized_theme = crate::providers::text::normalize_story_theme_id(&preset.video_theme);
+        let story_mode = crate::providers::text::is_story_theme(&normalized_theme);
         let plan_input_hash = sha256_hex(
             serde_json::to_string(&serde_json::json!({
                 "verify_hash": &verify_input_hash,
                 "stage": &preset.scene_plan_stage,
                 "authoring": include_str!("../../../docs/motion-authoring.md"),
-                "offline_only": preset.offline_only
+                "offline_only": preset.offline_only,
+                "story_mode": story_mode,
+                "video_theme": if story_mode { normalized_theme.as_str() } else { "explainer" }
             }))?
             .as_bytes(),
         );
@@ -274,7 +278,9 @@ pub async fn execute_pipeline_run(
             (cached, true)
         } else {
             let provider = build_text_provider(preset.offline_only, &preset.scene_plan_stage)?;
-            let plan = provider.generate_scene_plan(&verified_notes).await?;
+            let plan = provider
+                .generate_scene_plan(&verified_notes, &preset.video_theme)
+                .await?;
             let path = out_dir.join("scene_plan.json");
             tokio::fs::write(&path, serde_json::to_string_pretty(&plan)?).await?;
             db::upsert_stage_artifact(

@@ -10,7 +10,8 @@ use crate::credentials;
 use crate::models::{
     CoverageIssue, CoverageIssueKind, DreamSuggestion, KgConcept, NoteDepth, NotePoint,
     NoteVerificationFlag, PreparedSources, SceneItem, ScenePlan, SceneSpec, SceneTemplate,
-    StageProviderConfig, StageProviderKind, ThinkingLevel, VerifiedNotes,
+    StageProviderConfig, StageProviderKind, StoryActor, StoryBeat, StorySceneMeta, ThinkingLevel,
+    VerifiedNotes,
 };
 use crate::providers::{ensure_provider_allowed, retry_with_backoff, ProviderError};
 
@@ -30,7 +31,20 @@ pub trait TextStageProvider: Send + Sync {
         notes: &VerifiedNotes,
     ) -> Result<VerifiedNotes, ProviderError>;
 
-    async fn generate_scene_plan(&self, notes: &VerifiedNotes) -> Result<ScenePlan, ProviderError>;
+    async fn generate_scene_plan(
+        &self,
+        notes: &VerifiedNotes,
+        video_theme: &str,
+    ) -> Result<ScenePlan, ProviderError>;
+
+    async fn repair_missing_scenes(
+        &self,
+        notes: &VerifiedNotes,
+        existing_plan: &ScenePlan,
+        missing_points: &[NotePoint],
+        issues: &[CoverageIssue],
+        video_theme: &str,
+    ) -> Result<Vec<SceneSpec>, ProviderError>;
 
     async fn verify_coverage_semantic(
         &self,
@@ -295,8 +309,13 @@ impl TextStageProvider for LocalDeterministicProvider {
         Ok(verified)
     }
 
-    async fn generate_scene_plan(&self, notes: &VerifiedNotes) -> Result<ScenePlan, ProviderError> {
+    async fn generate_scene_plan(
+        &self,
+        notes: &VerifiedNotes,
+        video_theme: &str,
+    ) -> Result<ScenePlan, ProviderError> {
         let mut scenes = Vec::new();
+        let normalized_theme = normalize_story_theme_id(video_theme);
 
         for (idx, pt) in notes.points.iter().enumerate() {
             let tpl = pt
@@ -469,6 +488,7 @@ impl TextStageProvider for LocalDeterministicProvider {
             } else {
                 (None, None)
             };
+            let story = build_deterministic_story_meta(pt, &sentences, &normalized_theme, idx);
             scenes.push(SceneSpec {
                 scene_id: scene_id.clone(),
                 base_scene_id: scene_id,
@@ -484,6 +504,7 @@ impl TextStageProvider for LocalDeterministicProvider {
                 visual,
                 visual_layout,
                 footer_note: None,
+                story,
             });
         }
 
@@ -492,6 +513,25 @@ impl TextStageProvider for LocalDeterministicProvider {
             title: notes.title.clone(),
             scenes,
         })
+    }
+
+    async fn repair_missing_scenes(
+        &self,
+        notes: &VerifiedNotes,
+        _existing_plan: &ScenePlan,
+        missing_points: &[NotePoint],
+        _issues: &[CoverageIssue],
+        video_theme: &str,
+    ) -> Result<Vec<SceneSpec>, ProviderError> {
+        let subset = VerifiedNotes {
+            lecture_id: notes.lecture_id.clone(),
+            title: notes.title.clone(),
+            depth: notes.depth.clone(),
+            points: missing_points.to_vec(),
+            verification_passed: notes.verification_passed,
+            flags: vec![],
+        };
+        Ok(self.generate_scene_plan(&subset, video_theme).await?.scenes)
     }
 
     async fn verify_coverage_semantic(
@@ -801,7 +841,7 @@ mod concept_tests {
         let provider = LocalDeterministicProvider;
         let verified = provider.verify_notes(&sources, &notes).await.unwrap();
         assert!(verified.verification_passed);
-        let plan = provider.generate_scene_plan(&verified).await.unwrap();
+        let plan = provider.generate_scene_plan(&verified, "paper").await.unwrap();
         assert_eq!(plan.scenes.len(), 1);
         assert_eq!(plan.scenes[0].title, "Newton's first law");
         assert_eq!(plan.scenes[0].source_refs, ["source-2", "source-3"]);
@@ -901,6 +941,384 @@ pub(crate) fn compact_plan_for_coverage(plan: &ScenePlan) -> Value {
         }
     }
     val
+}
+
+pub fn normalize_story_theme_id(video_theme: &str) -> String {
+    let raw = video_theme.trim().to_ascii_lowercase().replace(['_', ' '], "-");
+    match raw.as_str() {
+        "b1" | "minimal" | "minimal-handdrawn" | "minimal-line" => "minimal-line".to_string(),
+        "b2" | "colorful" | "colorful-sketch" => "colorful-sketch".to_string(),
+        "b3" | "retro" | "retro-tv" => "retro-tv".to_string(),
+        "b4" | "survival" | "survival-thriller" => "survival-thriller".to_string(),
+        "b5" | "avatar" | "character-explainer" | "avatar-explainer" => "avatar-explainer".to_string(),
+        "b6" | "meme" | "meme-story" => "meme-story".to_string(),
+        "b7" | "pixel" | "pixel-theater" => "pixel-theater".to_string(),
+        "b8" | "greek" | "greek-mythology" | "greek-myth" => "greek-myth".to_string(),
+        "b9" | "whiteboard" | "live-sketch" => "whiteboard".to_string(),
+        _ => raw,
+    }
+}
+
+pub fn is_story_theme(video_theme: &str) -> bool {
+    matches!(
+        normalize_story_theme_id(video_theme).as_str(),
+        "minimal-line"
+            | "colorful-sketch"
+            | "retro-tv"
+            | "survival-thriller"
+            | "avatar-explainer"
+            | "meme-story"
+            | "pixel-theater"
+            | "greek-myth"
+            | "whiteboard"
+    )
+}
+
+fn story_theme_direction_note(style_id: &str) -> &'static str {
+    match style_id {
+        "greek-myth" => "B8 Greek Mythology: mythic temple/agora/sky archive world, royal/scribe characters in chiton robes, physical scrolls, torchlight, cloud couriers, golden seals. Whole illustrated/drawn story composition (no presenter beside a white slide box).",
+        "pixel-theater" => "B7 Pixel Theater: crisp retro pixel street, workbench, cloud tower, and collaborator characters acting out each concept in 16-bit side-view cuts.",
+        "whiteboard" => "B9 Whiteboard Animation: live-drawn diagrams, hand-drawn arrows, bridge/path props, and sketched stick characters physically moving objects across the canvas as the stroke reveals.",
+        "survival-thriller" => "B4 Survival Thriller: stark red-and-ink emergency command room, dispatch timers, urgent props, dramatic two-character action.",
+        "retro-tv" => "B3 Retro TV: warm phosphor broadcast studio/workshop where characters test live machines and inspect signal traces.",
+        "meme-story" => "B6 Meme Story: punchy wide comic choreography, expressive exaggerated poses, rapid action cuts, clear visual contrast.",
+        "avatar-explainer" => "B5 Avatar Explainer: expressive protagonist directly operating live interactive world props on a clean stage with a supporting cast member.",
+        "colorful-sketch" => "B2 Colorful Sketch: warm sunny street/notebook sketch world with tactile ink props, color-coded actions, and expressive duo staging.",
+        _ => "B1 Minimal Line: bold tactile cream-paper editorial world where clean-ink stick characters physically manipulate crisp geometric props.",
+    }
+}
+
+fn infer_story_beat_spec(sentence: &str, idx: usize, total: usize, style_id: &str) -> (&'static str, &'static str, &'static str, &'static str, &'static str, &'static str) {
+    let lower = sentence.to_ascii_lowercase();
+    if !lower.contains("offline")
+        && (lower.contains("github")
+            || lower.contains("cloud")
+            || lower.contains("upload")
+            || lower.contains("push")
+            || lower.contains("host")
+            || lower.contains("internet")
+            || lower.contains("share"))
+    {
+        return (
+            "cloud_vault",
+            "push_to_cloud",
+            "cloud_vault",
+            "Kai pushes local commits up",
+            "Synced to shared cloud repo",
+            "pan_right",
+        );
+    }
+    if lower.contains("review")
+        || lower.contains("team")
+        || lower.contains("collaborat")
+        || lower.contains("pull")
+        || lower.contains("merge")
+        || lower.contains("gui")
+    {
+        return (
+            "agora",
+            "review_and_merge",
+            "review_scroll",
+            "Mira inspects proposed changes",
+            "Approved & merged into team code",
+            "medium",
+        );
+    }
+    if lower.contains("branch") || lower.contains("revert") || lower.contains("separate") || lower.contains("experiment") {
+        return (
+            "bridge",
+            "branch_experiment",
+            "branch_fork",
+            "Forks a safe timeline branch",
+            "Main timeline stays unbroken",
+            "wide",
+        );
+    }
+    if lower.contains("owner")
+        || lower.contains("linux")
+        || lower.contains("microsoft")
+        || lower.contains("open-source")
+        || lower.contains("open source")
+        || lower.contains("free")
+        || lower.contains("vs")
+        || lower.contains("tier")
+    {
+        return (
+            "agora",
+            "compare_tools",
+            "scale_balance",
+            "Local tool vs. hosted service",
+            "Both roles complement each other",
+            "wide",
+        );
+    }
+    if lower.contains("offline")
+        || lower.contains("local")
+        || lower.contains("commit")
+        || lower.contains("snapshot")
+        || lower.contains("history")
+        || lower.contains("save")
+    {
+        return (
+            "desk",
+            "save_local_revision",
+            "commit_ledger",
+            "Kai edits locally offline",
+            "Snapshot saved in local history",
+            "medium",
+        );
+    }
+    let default_actions = [
+        ("desk", "save_local_revision", "commit_ledger", "Core action starts", "Produces first state", "wide"),
+        ("cloud_vault", "push_to_cloud", "cloud_vault", "Passes signal onward", "Shared state updates", "pan_right"),
+        ("agora", "review_and_merge", "review_scroll", "Checks & verifies rule", "Outcome confirmed", if style_id == "pixel-theater" { "wide" } else { "push_in" }),
+    ];
+    let slot = if total <= 1 { 0 } else { idx.min(default_actions.len() - 1) };
+    default_actions[slot]
+}
+
+fn build_deterministic_story_meta(
+    pt: &NotePoint,
+    sentences: &[String],
+    video_theme: &str,
+    scene_idx: usize,
+) -> Option<StorySceneMeta> {
+    if !is_story_theme(video_theme) {
+        return None;
+    }
+    let style_id = normalize_story_theme_id(video_theme);
+    let cast = vec![
+        StoryActor {
+            id: "kai".to_string(),
+            name: "Kai".to_string(),
+            role: "builder".to_string(),
+            pose: "work".to_string(),
+            x_slot: Some(0.32),
+            facing: Some(1),
+        },
+        StoryActor {
+            id: "mira".to_string(),
+            name: "Mira".to_string(),
+            role: "reviewer".to_string(),
+            pose: "inspect".to_string(),
+            x_slot: Some(0.68),
+            facing: Some(-1),
+        },
+    ];
+    let fallback = vec![pt.definition.clone()];
+    let beat_sources = if sentences.is_empty() { &fallback } else { sentences };
+    let beats: Vec<StoryBeat> = beat_sources
+        .iter()
+        .enumerate()
+        .map(|(b_idx, sentence)| {
+            let (setting, action, prop, cause, effect, camera) =
+                infer_story_beat_spec(sentence, b_idx + scene_idx, beat_sources.len(), &style_id);
+            let actors = match action {
+                "save_local_revision" | "branch_experiment" => vec![StoryActor {
+                    id: "kai".to_string(),
+                    name: "Kai".to_string(),
+                    role: "builder".to_string(),
+                    pose: "work".to_string(),
+                    x_slot: Some(0.28),
+                    facing: Some(1),
+                }],
+                "push_to_cloud" => vec![
+                    StoryActor {
+                        id: "kai".to_string(),
+                        name: "Kai".to_string(),
+                        role: "builder".to_string(),
+                        pose: "reach".to_string(),
+                        x_slot: Some(0.24),
+                        facing: Some(1),
+                    },
+                    StoryActor {
+                        id: "mira".to_string(),
+                        name: "Mira".to_string(),
+                        role: "reviewer".to_string(),
+                        pose: "cheer".to_string(),
+                        x_slot: Some(0.76),
+                        facing: Some(-1),
+                    },
+                ],
+                _ => vec![
+                    StoryActor {
+                        id: "kai".to_string(),
+                        name: "Kai".to_string(),
+                        role: "builder".to_string(),
+                        pose: "present".to_string(),
+                        x_slot: Some(0.25),
+                        facing: Some(1),
+                    },
+                    StoryActor {
+                        id: "mira".to_string(),
+                        name: "Mira".to_string(),
+                        role: "reviewer".to_string(),
+                        pose: if action == "review_and_merge" { "point".to_string() } else { "think".to_string() },
+                        x_slot: Some(0.75),
+                        facing: Some(-1),
+                    },
+                ],
+            };
+            StoryBeat {
+                cue_index: b_idx,
+                setting: setting.to_string(),
+                action: action.to_string(),
+                prop: prop.to_string(),
+                cause: cause.to_string(),
+                effect: effect.to_string(),
+                camera: camera.to_string(),
+                actors,
+                plate_image_path: None,
+            }
+        })
+        .collect();
+    let initial_setting = beats
+        .first()
+        .map(|b| b.setting.clone())
+        .unwrap_or_else(|| "desk".to_string());
+    Some(StorySceneMeta {
+        style_id,
+        setting: initial_setting,
+        cast,
+        beats,
+    })
+}
+
+fn build_scene_plan_prompt(
+    notes: &VerifiedNotes,
+    video_theme: &str,
+    draft: &ScenePlan,
+) -> Result<(String, String), ProviderError> {
+    let normalized_theme = normalize_story_theme_id(video_theme);
+    let user_prompt = serde_json::to_string(&json!({
+        "notes": notes,
+        "video_theme": normalized_theme,
+        "story_mode": is_story_theme(&normalized_theme),
+        "draft": draft,
+    }))
+    .map_err(|e| ProviderError::Fatal(e.to_string()))?;
+
+    let base_system = include_str!("../../../docs/motion-authoring.md");
+    let system = if is_story_theme(&normalized_theme) {
+        format!(
+            "{base_system}\n\nSTICKMAN STORY DIRECTOR MODE (Code Engine B reference, theme: {normalized_theme}):\n{}\n\
+STORY RULES (MANDATORY):\n\
+1. Every SceneSpec MUST populate `story` with {{ style_id: \"{normalized_theme}\", setting, cast, beats }}.\n\
+2. Maintain recurring named characters across scenes in `cast` (e.g. `kai` as builder/learner and `mira` as collaborator/reviewer).\n\
+3. NEVER stage a presenter standing next to a changing slide/text board. Every narration sentence (`narration_sentences[cue_index]`) MUST have a corresponding `StoryBeat` at `cue_index` where characters physically act with props and trigger visible cause-and-effect state changes.\n\
+4. Allowed `setting`: \"desk\" | \"cloud_vault\" | \"agora\" | \"street\" | \"bridge\".\n\
+5. Allowed `action`: \"save_local_revision\" | \"branch_experiment\" | \"push_to_cloud\" | \"review_and_merge\" | \"compare_tools\" | \"hand_off\" | \"inspect_artifact\".\n\
+6. Allowed `prop`: \"commit_ledger\" | \"branch_fork\" | \"cloud_vault\" | \"review_scroll\" | \"scale_balance\" | \"bridge_plank\".\n\
+7. Allowed `camera`: \"wide\" | \"medium\" | \"closeup\" | \"pan_right\" | \"push_in\".\n\
+8. Keep `cause` and `effect` concise (<= 6 words each) describing what causes what visually in that beat. Keep `note_point_ids`, `source_refs`, and complete causal `narration_sentences` intact so coverage checks pass.",
+            story_theme_direction_note(&normalized_theme)
+        )
+    } else {
+        base_system.to_string()
+    };
+    Ok((system, user_prompt))
+}
+
+fn build_repair_prompt(
+    notes: &VerifiedNotes,
+    existing_plan: &ScenePlan,
+    missing_points: &[NotePoint],
+    issues: &[CoverageIssue],
+    video_theme: &str,
+) -> Result<(String, String), ProviderError> {
+    let normalized_theme = normalize_story_theme_id(video_theme);
+    let existing_summary: Vec<Value> = existing_plan
+        .scenes
+        .iter()
+        .map(|s| json!({ "scene_id": s.scene_id, "title": s.title, "note_point_ids": s.note_point_ids }))
+        .collect();
+    let user_prompt = serde_json::to_string(&json!({
+        "lecture_id": notes.lecture_id,
+        "title": notes.title,
+        "video_theme": normalized_theme,
+        "story_mode": is_story_theme(&normalized_theme),
+        "missing_or_incomplete_points": missing_points,
+        "coverage_issues": issues,
+        "existing_scenes_to_preserve": existing_summary,
+    }))
+    .map_err(|e| ProviderError::Fatal(e.to_string()))?;
+    let story_extra = if is_story_theme(&normalized_theme) {
+        format!("\nAlso include full `story` (`style_id: \"{normalized_theme}\"`, recurring `cast`, and action-driven `beats` with zero text boards) on every repaired SceneSpec.")
+    } else {
+        String::new()
+    };
+    let system = format!(
+        "{}\n\nREPAIR TASK ONLY:\nDo NOT regenerate existing scenes. Generate ONLY 1-2 new SceneSpec objects covering `missing_or_incomplete_points` and resolving `coverage_issues`, with complete causal narration_sentences and required note_point_ids/source_refs.{story_extra} Return only JSON {{\"scenes\": SceneSpec[]}}.",
+        include_str!("../../../docs/motion-authoring.md")
+    );
+    Ok((system, user_prompt))
+}
+
+/// Merges repaired scenes into an existing `ScenePlan`, preserving all passing scenes intact
+/// (so cached audio & unchanged scene data remain reusable) and replacing only shallow scenes.
+pub fn merge_repaired_scenes(
+    existing: &ScenePlan,
+    repaired: Vec<SceneSpec>,
+    issues: &[CoverageIssue],
+) -> ScenePlan {
+    let shallow_scene_ids: HashSet<&str> = issues
+        .iter()
+        .filter(|i| i.kind == CoverageIssueKind::ShallowMentionWithoutExplanation)
+        .filter_map(|i| i.scene_id.as_deref())
+        .collect();
+    let repaired_point_ids: HashSet<&str> = repaired
+        .iter()
+        .flat_map(|s| s.note_point_ids.iter().map(String::as_str))
+        .collect();
+
+    let mut merged: Vec<SceneSpec> = Vec::new();
+    let mut used_ids: HashSet<String> = HashSet::new();
+
+    for scene in &existing.scenes {
+        let base_id = if scene.base_scene_id.is_empty() {
+            scene.scene_id.as_str()
+        } else {
+            scene.base_scene_id.as_str()
+        };
+        let matches_shallow = shallow_scene_ids.contains(scene.scene_id.as_str())
+            || shallow_scene_ids
+                .iter()
+                .any(|sid| sid.starts_with(&format!("{base_id}__p")));
+        let should_replace = matches_shallow
+            && scene
+                .note_point_ids
+                .iter()
+                .any(|id| repaired_point_ids.contains(id.as_str()));
+        if !should_replace {
+            used_ids.insert(scene.scene_id.clone());
+            merged.push(scene.clone());
+        }
+    }
+
+    let mut repair_idx = 1usize;
+    for mut scene in repaired {
+        let candidate_id = scene.scene_id.trim().to_string();
+        let next_id = if !candidate_id.is_empty() && !used_ids.contains(&candidate_id) {
+            candidate_id
+        } else {
+            while used_ids.contains(&format!("scene-repair-{repair_idx:02}")) {
+                repair_idx += 1;
+            }
+            format!("scene-repair-{repair_idx:02}")
+        };
+        used_ids.insert(next_id.clone());
+        scene.scene_id = next_id.clone();
+        scene.base_scene_id = next_id;
+        scene.part_index = 1;
+        scene.part_total = 1;
+        merged.push(scene);
+    }
+
+    ScenePlan {
+        lecture_id: existing.lecture_id.clone(),
+        title: existing.title.clone(),
+        scenes: merged,
+    }
 }
 
 pub(crate) fn resolve_agy_model_id(raw_model: &str, effort: &str, known_models: &[String]) -> String {
@@ -1360,21 +1778,45 @@ impl TextStageProvider for ConceptTextProvider {
         Ok(verified)
     }
 
-    async fn generate_scene_plan(&self, notes: &VerifiedNotes) -> Result<ScenePlan, ProviderError> {
-        let prompt = serde_json::to_string(&json!({
-            "notes": notes,
-            "draft": LocalDeterministicProvider.generate_scene_plan(notes).await?
-        }))
-        .map_err(|e| ProviderError::Fatal(e.to_string()))?;
-        let system = include_str!("../../../docs/motion-authoring.md");
+    async fn generate_scene_plan(
+        &self,
+        notes: &VerifiedNotes,
+        video_theme: &str,
+    ) -> Result<ScenePlan, ProviderError> {
+        let draft = LocalDeterministicProvider.generate_scene_plan(notes, video_theme).await?;
+        let (system, prompt) = build_scene_plan_prompt(notes, video_theme, &draft)?;
         retry_with_backoff(2, 500, |_| async {
-            let val = self.chat_json(system, &prompt).await?;
+            let val = self.chat_json(&system, &prompt).await?;
             serde_json::from_value(val).map_err(|e| ProviderError::Transient {
                 status: None,
                 message: format!("Invalid ScenePlan JSON schema: {e}"),
             })
         })
         .await
+    }
+
+    async fn repair_missing_scenes(
+        &self,
+        notes: &VerifiedNotes,
+        existing_plan: &ScenePlan,
+        missing_points: &[NotePoint],
+        issues: &[CoverageIssue],
+        video_theme: &str,
+    ) -> Result<Vec<SceneSpec>, ProviderError> {
+        #[derive(Deserialize)]
+        struct ScenesWrap {
+            scenes: Vec<SceneSpec>,
+        }
+        let (system, prompt) = build_repair_prompt(notes, existing_plan, missing_points, issues, video_theme)?;
+        let wrap: ScenesWrap = retry_with_backoff(2, 500, |_| async {
+            let val = self.chat_json(&system, &prompt).await?;
+            serde_json::from_value(val).map_err(|e| ProviderError::Transient {
+                status: None,
+                message: format!("Invalid repaired scenes JSON schema: {e}"),
+            })
+        })
+        .await?;
+        Ok(wrap.scenes)
     }
 
     async fn verify_coverage_semantic(
@@ -1553,16 +1995,33 @@ impl TextStageProvider for OpenAiProvider {
         serde_json::from_value(val).map_err(|e| ProviderError::Fatal(e.to_string()))
     }
 
-    async fn generate_scene_plan(&self, notes: &VerifiedNotes) -> Result<ScenePlan, ProviderError> {
-        let prompt = serde_json::to_string(&json!({
-            "notes": notes,
-            "draft": LocalDeterministicProvider.generate_scene_plan(notes).await?
-        }))
-        .map_err(|e| ProviderError::Fatal(e.to_string()))?;
-        let val = self
-            .chat_json(include_str!("../../../docs/motion-authoring.md"), &prompt)
-            .await?;
+    async fn generate_scene_plan(
+        &self,
+        notes: &VerifiedNotes,
+        video_theme: &str,
+    ) -> Result<ScenePlan, ProviderError> {
+        let draft = LocalDeterministicProvider.generate_scene_plan(notes, video_theme).await?;
+        let (system, prompt) = build_scene_plan_prompt(notes, video_theme, &draft)?;
+        let val = self.chat_json(&system, &prompt).await?;
         serde_json::from_value(val).map_err(|e| ProviderError::Fatal(e.to_string()))
+    }
+
+    async fn repair_missing_scenes(
+        &self,
+        notes: &VerifiedNotes,
+        existing_plan: &ScenePlan,
+        missing_points: &[NotePoint],
+        issues: &[CoverageIssue],
+        video_theme: &str,
+    ) -> Result<Vec<SceneSpec>, ProviderError> {
+        #[derive(Deserialize)]
+        struct ScenesWrap {
+            scenes: Vec<SceneSpec>,
+        }
+        let (system, prompt) = build_repair_prompt(notes, existing_plan, missing_points, issues, video_theme)?;
+        let val = self.chat_json(&system, &prompt).await?;
+        let wrap: ScenesWrap = serde_json::from_value(val).map_err(|e| ProviderError::Fatal(e.to_string()))?;
+        Ok(wrap.scenes)
     }
 
     async fn verify_coverage_semantic(
@@ -1729,16 +2188,33 @@ impl TextStageProvider for GeminiProvider {
         serde_json::from_value(val).map_err(|e| ProviderError::Fatal(e.to_string()))
     }
 
-    async fn generate_scene_plan(&self, notes: &VerifiedNotes) -> Result<ScenePlan, ProviderError> {
-        let prompt = serde_json::to_string(&json!({
-            "notes": notes,
-            "draft": LocalDeterministicProvider.generate_scene_plan(notes).await?
-        }))
-        .map_err(|e| ProviderError::Fatal(e.to_string()))?;
-        let val = self
-            .generate_json(include_str!("../../../docs/motion-authoring.md"), &prompt)
-            .await?;
+    async fn generate_scene_plan(
+        &self,
+        notes: &VerifiedNotes,
+        video_theme: &str,
+    ) -> Result<ScenePlan, ProviderError> {
+        let draft = LocalDeterministicProvider.generate_scene_plan(notes, video_theme).await?;
+        let (system, prompt) = build_scene_plan_prompt(notes, video_theme, &draft)?;
+        let val = self.generate_json(&system, &prompt).await?;
         serde_json::from_value(val).map_err(|e| ProviderError::Fatal(e.to_string()))
+    }
+
+    async fn repair_missing_scenes(
+        &self,
+        notes: &VerifiedNotes,
+        existing_plan: &ScenePlan,
+        missing_points: &[NotePoint],
+        issues: &[CoverageIssue],
+        video_theme: &str,
+    ) -> Result<Vec<SceneSpec>, ProviderError> {
+        #[derive(Deserialize)]
+        struct ScenesWrap {
+            scenes: Vec<SceneSpec>,
+        }
+        let (system, prompt) = build_repair_prompt(notes, existing_plan, missing_points, issues, video_theme)?;
+        let val = self.generate_json(&system, &prompt).await?;
+        let wrap: ScenesWrap = serde_json::from_value(val).map_err(|e| ProviderError::Fatal(e.to_string()))?;
+        Ok(wrap.scenes)
     }
 
     async fn verify_coverage_semantic(
@@ -1911,6 +2387,7 @@ mod agy_resolution_tests {
                 }),
                 visual_layout: Some("split".to_string()),
                 footer_note: None,
+                story: None,
             }],
         };
 
@@ -1923,5 +2400,106 @@ mod agy_resolution_tests {
         assert_eq!(scene["source_refs"][0], "transcript:s1");
         assert_eq!(scene["narration_sentences"][0], "Restoring force scales with displacement.");
         assert_eq!(scene["items"][0]["label"], "Hooke Law");
+    }
+
+    #[test]
+    fn merge_repaired_scenes_preserves_untouched_and_appends_missing() {
+        let scene1 = SceneSpec {
+            scene_id: "scene-01".to_string(),
+            base_scene_id: "scene-01".to_string(),
+            part_index: 1,
+            part_total: 1,
+            title: "Existing Passing Scene".to_string(),
+            subtitle: None,
+            template: SceneTemplate::ConceptReveal,
+            note_point_ids: vec!["np-1".to_string()],
+            source_refs: vec!["src:1".to_string()],
+            narration_sentences: vec!["Already explained clearly because it covers the core mechanism.".to_string()],
+            items: vec![],
+            visual: None,
+            visual_layout: None,
+            footer_note: None,
+            story: None,
+        };
+        let existing = ScenePlan {
+            lecture_id: "lec-1".to_string(),
+            title: "Git vs GitHub".to_string(),
+            scenes: vec![scene1.clone()],
+        };
+        let repaired_scene = SceneSpec {
+            scene_id: "scene-01".to_string(),
+            base_scene_id: "scene-01".to_string(),
+            part_index: 1,
+            part_total: 1,
+            title: "Open-Source vs. Commercial Ownership".to_string(),
+            subtitle: None,
+            template: SceneTemplate::ComparisonGrid,
+            note_point_ids: vec!["np-4".to_string()],
+            source_refs: vec!["src:4".to_string()],
+            narration_sentences: vec!["Git is open-source because the Linux community maintains it, while Microsoft owns GitHub.".to_string()],
+            items: vec![],
+            visual: None,
+            visual_layout: None,
+            footer_note: None,
+            story: None,
+        };
+        let issues = vec![crate::models::CoverageIssue {
+            note_point_id: "np-4".to_string(),
+            scene_id: None,
+            kind: crate::models::CoverageIssueKind::MissingRequiredPoint,
+            message: "Missing np-4".to_string(),
+        }];
+        let merged = super::merge_repaired_scenes(&existing, vec![repaired_scene], &issues);
+        assert_eq!(merged.scenes.len(), 2);
+        assert_eq!(merged.scenes[0].scene_id, scene1.scene_id);
+        assert_eq!(merged.scenes[0].narration_sentences, scene1.narration_sentences);
+        assert_eq!(merged.scenes[1].scene_id, "scene-repair-01");
+        assert_eq!(merged.scenes[1].note_point_ids, vec!["np-4".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn story_theme_generates_multi_beat_storyboard_without_breaking_explainer() {
+        use super::{
+            is_story_theme, LocalDeterministicProvider, NoteDepth, NotePoint, SceneTemplate,
+            TextStageProvider, VerifiedNotes,
+        };
+        assert!(is_story_theme("greek-myth"));
+        assert!(is_story_theme("b9"));
+        assert!(!is_story_theme("paper"));
+
+        let notes = VerifiedNotes {
+            lecture_id: "lec-git".to_string(),
+            title: "Git vs GitHub".to_string(),
+            depth: NoteDepth::Standard,
+            points: vec![NotePoint {
+                id: "np-1".to_string(),
+                title: "Local Commits vs Cloud Hosting".to_string(),
+                definition: "Git tracks commits locally offline.".to_string(),
+                reasoning: "GitHub pushes commits to the cloud so teammates can review and merge changes.".to_string(),
+                qualification: None,
+                example: None,
+                key_terms: vec!["Git".to_string(), "GitHub".to_string()],
+                source_refs: vec!["src:1".to_string()],
+                required: true,
+                preferred_template: Some(SceneTemplate::ComparisonGrid),
+            }],
+            verification_passed: true,
+            flags: vec![],
+        };
+
+        let provider = LocalDeterministicProvider;
+        let explainer = provider.generate_scene_plan(&notes, "paper").await.unwrap();
+        assert!(explainer.scenes[0].story.is_none());
+
+        let story_plan = provider.generate_scene_plan(&notes, "greek-myth").await.unwrap();
+        let story = story_plan.scenes[0]
+            .story
+            .as_ref()
+            .expect("story theme should populate StorySceneMeta");
+        assert_eq!(story.style_id, "greek-myth");
+        assert!(story.cast.len() >= 2);
+        assert!(story.beats.len() >= 2);
+        assert_eq!(story.beats[0].action, "save_local_revision");
+        assert_eq!(story.beats[1].action, "push_to_cloud");
     }
 }
