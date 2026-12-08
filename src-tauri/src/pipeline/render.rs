@@ -125,6 +125,257 @@ fn build_srt_content(entries: &[VideoSceneEntry]) -> String {
     srt
 }
 
+#[cfg(windows)]
+pub(crate) fn query_free_disk_bytes(path: &Path) -> Option<u64> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    extern "system" {
+        fn GetDiskFreeSpaceExW(
+            lpDirectoryName: *const u16,
+            lpFreeBytesAvailableToCaller: *mut u64,
+            lpTotalNumberOfBytes: *mut u64,
+            lpTotalNumberOfFreeBytes: *mut u64,
+        ) -> i32;
+    }
+    let dir = if path.is_file() {
+        path.parent().unwrap_or(path)
+    } else {
+        path
+    };
+    let wide: Vec<u16> = OsStr::new(dir)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut avail: u64 = 0;
+    let mut total: u64 = 0;
+    let mut free: u64 = 0;
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(wide.as_ptr(), &mut avail, &mut total, &mut free)
+    };
+    if ok != 0 {
+        Some(avail)
+    } else {
+        None
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn query_free_disk_bytes(path: &Path) -> Option<u64> {
+    let _ = path;
+    None
+}
+
+pub(crate) fn probe_clip_stream_summary(ffprobe: &Path, clip: &Path) -> String {
+    let label = clip
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| clip.to_string_lossy().into_owned());
+    match Command::new(ffprobe)
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=codec_name,profile,pix_fmt,width,height,r_frame_rate,time_base",
+            "-of",
+            "compact",
+        ])
+        .arg(clip)
+        .output()
+    {
+        Ok(out) if out.status.success() => {
+            let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if txt.is_empty() {
+                format!("{label}: no video stream")
+            } else {
+                format!("{label}: {txt}")
+            }
+        }
+        Ok(out) => format!(
+            "{label}: ffprobe_exit={:?} stderr={}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ),
+        Err(e) => format!("{label}: ffprobe_spawn_error={e}"),
+    }
+}
+
+fn stream_signature(summary: &str) -> Option<String> {
+    let (_, rest) = summary.split_once("stream|")?;
+    let mut codec = "";
+    let mut width = "";
+    let mut height = "";
+    let mut pix_fmt = "";
+    for part in rest.split('|') {
+        if let Some(v) = part.strip_prefix("codec_name=") {
+            codec = v;
+        } else if let Some(v) = part.strip_prefix("width=") {
+            width = v;
+        } else if let Some(v) = part.strip_prefix("height=") {
+            height = v;
+        } else if let Some(v) = part.strip_prefix("pix_fmt=") {
+            pix_fmt = v;
+        }
+    }
+    Some(format!("{codec}|{width}x{height}|{pix_fmt}"))
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub(crate) struct ConcatReport {
+    pub fallback_used: bool,
+    pub stream_copy_cmd: String,
+    pub stream_copy_exit: Option<i32>,
+    pub stream_copy_stderr: String,
+    pub fallback_cmd: Option<String>,
+    pub fallback_exit: Option<i32>,
+    pub fallback_stderr: Option<String>,
+    pub clip_streams: Vec<String>,
+    pub free_disk_bytes: Option<u64>,
+}
+
+pub(crate) fn concat_clips_with_fallback(
+    ffmpeg: &Path,
+    ffprobe: &Path,
+    clips_txt: &Path,
+    clip_paths: &[PathBuf],
+    combined_video: &Path,
+    width: u32,
+    height: u32,
+    fps: u32,
+) -> Result<ConcatReport> {
+    let free_dir = combined_video.parent().unwrap_or_else(|| Path::new("."));
+    let free_disk_bytes = query_free_disk_bytes(free_dir);
+    let clip_streams: Vec<String> = clip_paths
+        .iter()
+        .map(|p| probe_clip_stream_summary(ffprobe, p))
+        .collect();
+
+    if clip_paths.is_empty() {
+        return Err(anyhow!(
+            "Cannot concat 0 clips (free_disk_bytes={free_disk_bytes:?})"
+        ));
+    }
+
+    let signatures: std::collections::HashSet<String> = clip_streams
+        .iter()
+        .filter_map(|s| stream_signature(s))
+        .collect();
+    let streams_mismatched = signatures.len() > 1 || signatures.is_empty();
+
+    let stream_copy_args = vec![
+        "-y".to_string(),
+        "-loglevel".to_string(),
+        "warning".to_string(),
+        "-f".to_string(),
+        "concat".to_string(),
+        "-safe".to_string(),
+        "0".to_string(),
+        "-i".to_string(),
+        clips_txt.to_string_lossy().into_owned(),
+        "-c:v".to_string(),
+        "copy".to_string(),
+        combined_video.to_string_lossy().into_owned(),
+    ];
+    let stream_copy_cmd = format!("{} {}", ffmpeg.display(), stream_copy_args.join(" "));
+
+    let concat_out = Command::new(ffmpeg)
+        .args(&stream_copy_args)
+        .output()
+        .with_context(|| format!("Failed to spawn ffmpeg stream-copy concat: {stream_copy_cmd}"))?;
+    let stream_copy_exit = concat_out.status.code();
+    let stream_copy_stderr = String::from_utf8_lossy(&concat_out.stderr).trim().to_string();
+    let stream_copy_stdout = String::from_utf8_lossy(&concat_out.stdout).trim().to_string();
+    let out_len = std::fs::metadata(combined_video).map(|m| m.len()).unwrap_or(0);
+
+    if concat_out.status.success() && out_len > 0 && !streams_mismatched {
+        return Ok(ConcatReport {
+            fallback_used: false,
+            stream_copy_cmd,
+            stream_copy_exit,
+            stream_copy_stderr,
+            fallback_cmd: None,
+            fallback_exit: None,
+            fallback_stderr: None,
+            clip_streams,
+            free_disk_bytes,
+        });
+    }
+
+    // Stream-copy concat failed, produced empty output, or encountered heterogeneous stream params:
+    // re-encode and normalize every clip into a uniform libx264/yuv420p stream.
+    let _ = std::fs::remove_file(combined_video);
+    let mut filter_parts = Vec::with_capacity(clip_paths.len() + 1);
+    let mut concat_inputs = String::new();
+    for i in 0..clip_paths.len() {
+        filter_parts.push(format!(
+            "[{i}:v]scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps},format=yuv420p[v{i}]"
+        ));
+        concat_inputs.push_str(&format!("[v{i}]"));
+    }
+    filter_parts.push(format!("{concat_inputs}concat=n={}:v=1:a=0[vout]", clip_paths.len()));
+    let filter_complex = filter_parts.join(";");
+
+    let mut fallback_args = vec![
+        "-y".to_string(),
+        "-loglevel".to_string(),
+        "warning".to_string(),
+    ];
+    for p in clip_paths {
+        fallback_args.push("-i".to_string());
+        fallback_args.push(p.to_string_lossy().into_owned());
+    }
+    fallback_args.extend([
+        "-filter_complex".to_string(),
+        filter_complex,
+        "-map".to_string(),
+        "[vout]".to_string(),
+        "-c:v".to_string(),
+        "libx264".to_string(),
+        "-preset".to_string(),
+        "veryfast".to_string(),
+        "-crf".to_string(),
+        "20".to_string(),
+        "-pix_fmt".to_string(),
+        "yuv420p".to_string(),
+        "-movflags".to_string(),
+        "+faststart".to_string(),
+        combined_video.to_string_lossy().into_owned(),
+    ]);
+    let fallback_cmd = format!("{} {}", ffmpeg.display(), fallback_args.join(" "));
+    let fallback_out = Command::new(ffmpeg)
+        .args(&fallback_args)
+        .output()
+        .with_context(|| format!("Failed to spawn ffmpeg normalizing fallback concat: {fallback_cmd}"))?;
+    let fallback_exit = fallback_out.status.code();
+    let fallback_stderr = String::from_utf8_lossy(&fallback_out.stderr).trim().to_string();
+    let fallback_out_len = std::fs::metadata(combined_video).map(|m| m.len()).unwrap_or(0);
+
+    if fallback_out.status.success() && fallback_out_len > 0 {
+        return Ok(ConcatReport {
+            fallback_used: true,
+            stream_copy_cmd,
+            stream_copy_exit,
+            stream_copy_stderr,
+            fallback_cmd: Some(fallback_cmd),
+            fallback_exit,
+            fallback_stderr: Some(fallback_stderr),
+            clip_streams,
+            free_disk_bytes,
+        });
+    }
+
+    let free_after = query_free_disk_bytes(free_dir);
+    Err(anyhow!(
+        "ffmpeg concat failed (stream-copy exit_code={stream_copy_exit:?}, out_bytes={out_len}, mismatched={streams_mismatched}; \
+stream_copy_stderr=\"{stream_copy_stderr}\"; stream_copy_stdout=\"{stream_copy_stdout}\"; \
+fallback exit_code={fallback_exit:?}, fallback_out_bytes={fallback_out_len}, fallback_stderr=\"{fallback_stderr}\"; \
+streams=[{}]; free_disk_bytes={free_after:?})",
+        clip_streams.join("; ")
+    ))
+}
+
 pub fn ffprobe_media_json(tools: &ToolPaths, media_path: &Path) -> Result<serde_json::Value> {
     let out = Command::new(&tools.ffprobe)
         .args([
@@ -445,75 +696,68 @@ pub async fn render_scene_plan_to_video(
         .await??;
 
     let ffmpeg = tools.ffmpeg.clone();
+    let ffprobe = tools.ffprobe.clone();
     let clips_txt_c = clips_txt.clone();
+    let clip_paths_c = clip_paths.clone();
     let combined_video_c = combined_video.clone();
     let combined_audio_c = combined_audio.clone();
     let captions_srt_c = captions_srt.clone();
     let final_mp4_c = final_mp4.clone();
 
-    tokio::task::spawn_blocking(move || -> Result<()> {
-        let concat_out = Command::new(&ffmpeg)
-            .args([
-                "-y",
-                "-loglevel",
-                "error",
-                "-f",
-                "concat",
-                "-safe",
-                "0",
-                "-i",
-                &clips_txt_c.to_string_lossy(),
-                "-c:v",
-                "copy",
-                &combined_video_c.to_string_lossy(),
-            ])
-            .output()?;
-        if !concat_out.status.success() {
-            return Err(anyhow!(
-                "ffmpeg stream-copy concat failed: {}",
-                String::from_utf8_lossy(&concat_out.stderr)
-            ));
-        }
+    let _concat_report = tokio::task::spawn_blocking(move || -> Result<ConcatReport> {
+        let report = concat_clips_with_fallback(
+            &ffmpeg,
+            &ffprobe,
+            &clips_txt_c,
+            &clip_paths_c,
+            &combined_video_c,
+            width,
+            height,
+            fps,
+        )?;
 
-        let mux_out = Command::new(&ffmpeg)
-            .args([
-                "-y",
-                "-loglevel",
-                "error",
-                "-i",
-                &combined_video_c.to_string_lossy(),
-                "-i",
-                &combined_audio_c.to_string_lossy(),
-                "-i",
-                &captions_srt_c.to_string_lossy(),
-                "-map",
-                "0:v:0",
-                "-map",
-                "1:a:0",
-                "-map",
-                "2:s:0",
-                "-c:v",
-                "copy",
-                "-c:a",
-                "aac",
-                "-b:a",
-                "192k",
-                "-c:s",
-                "mov_text",
-                "-metadata:s:s:0",
-                "language=eng",
-                "-movflags",
-                "+faststart",
-                &final_mp4_c.to_string_lossy(),
-            ])
-            .output()?;
-        if !mux_out.status.success() {
+        let mux_args = [
+            "-y",
+            "-loglevel",
+            "warning",
+            "-i",
+            &combined_video_c.to_string_lossy(),
+            "-i",
+            &combined_audio_c.to_string_lossy(),
+            "-i",
+            &captions_srt_c.to_string_lossy(),
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-map",
+            "2:s:0",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-c:s",
+            "mov_text",
+            "-metadata:s:s:0",
+            "language=eng",
+            "-movflags",
+            "+faststart",
+            &final_mp4_c.to_string_lossy(),
+        ];
+        let mux_out = Command::new(&ffmpeg).args(mux_args).output()?;
+        let mux_len = std::fs::metadata(&final_mp4_c).map(|m| m.len()).unwrap_or(0);
+        if !mux_out.status.success() || mux_len == 0 {
+            let free_bytes = query_free_disk_bytes(final_mp4_c.parent().unwrap_or_else(|| Path::new(".")));
             return Err(anyhow!(
-                "ffmpeg final mux failed: {}",
-                String::from_utf8_lossy(&mux_out.stderr)
+                "ffmpeg final mux failed: exit_code={:?}, out_bytes={mux_len}, free_disk_bytes={free_bytes:?}, stderr=\"{}\", stdout=\"{}\"",
+                mux_out.status.code(),
+                String::from_utf8_lossy(&mux_out.stderr).trim(),
+                String::from_utf8_lossy(&mux_out.stdout).trim(),
             ));
         }
-        Ok(())
+        Ok(report)
     })
     .await??;
 
@@ -660,4 +904,105 @@ async fn run_konva_scene_export(
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn find_bin(name: &str) -> PathBuf {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let bundled = root.join("src-tauri").join("binaries").join(format!("{name}-x86_64-pc-windows-msvc.exe"));
+        if bundled.is_file() {
+            return bundled;
+        }
+        PathBuf::from(if cfg!(windows) { format!("{name}.exe") } else { name.to_string() })
+    }
+
+    #[test]
+    fn concat_fallback_recovers_from_mismatched_codecs_with_diagnostics() {
+        let ffmpeg = find_bin("ffmpeg");
+        let ffprobe = find_bin("ffprobe");
+        let dir = tempfile::tempdir().unwrap();
+        let clip_a = dir.path().join("clip_a.mkv");
+        let clip_b = dir.path().join("clip_b.mp4");
+        let combined = dir.path().join("combined.mp4");
+        let clips_txt = dir.path().join("clips.txt");
+
+        // ffv1 inside mkv cannot be stream-copied into .mp4, so stream-copy concat must fail and fallback must recover.
+        let s1 = Command::new(&ffmpeg)
+            .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=red:s=320x180:d=0.5", "-c:v", "ffv1"])
+            .arg(&clip_a)
+            .status()
+            .unwrap();
+        assert!(s1.success());
+        let s2 = Command::new(&ffmpeg)
+            .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=blue:s=640x360:d=0.5", "-c:v", "libx264", "-pix_fmt", "yuv420p"])
+            .arg(&clip_b)
+            .status()
+            .unwrap();
+        assert!(s2.success());
+
+        let list = format!(
+            "file '{}'\nfile '{}'\n",
+            clip_a.to_string_lossy().replace('\\', "/"),
+            clip_b.to_string_lossy().replace('\\', "/")
+        );
+        std::fs::write(&clips_txt, list).unwrap();
+
+        let report = concat_clips_with_fallback(
+            &ffmpeg,
+            &ffprobe,
+            &clips_txt,
+            &[clip_a, clip_b],
+            &combined,
+            640,
+            360,
+            30,
+        )
+        .expect("re-encode fallback should succeed when stream copy fails");
+
+        assert!(report.fallback_used);
+        assert_eq!(report.fallback_exit, Some(0));
+        assert_eq!(report.clip_streams.len(), 2);
+        assert!(report.free_disk_bytes.is_some());
+        assert!(std::fs::metadata(&combined).unwrap().len() > 0);
+        let normalized_probe = probe_clip_stream_summary(&ffprobe, &combined);
+        assert!(normalized_probe.contains("codec_name=h264"), "expected normalized h264: {normalized_probe}");
+        assert!(normalized_probe.contains("width=640"), "expected 640px width: {normalized_probe}");
+        assert!(normalized_probe.contains("height=360"), "expected 360px height: {normalized_probe}");
+    }
+
+    #[test]
+    fn concat_failure_reports_exit_code_stderr_streams_and_free_disk_bytes() {
+        let ffmpeg = find_bin("ffmpeg");
+        let ffprobe = find_bin("ffprobe");
+        let dir = tempfile::tempdir().unwrap();
+        let clip_a = dir.path().join("missing_clip.mp4");
+        let clips_txt = dir.path().join("clips.txt");
+        let combined = dir.path().join("nonexistent_dir").join("combined.mp4");
+
+        std::fs::write(&clips_txt, "file 'missing_clip.mp4'\n").unwrap();
+        let err = concat_clips_with_fallback(
+            &ffmpeg,
+            &ffprobe,
+            &clips_txt,
+            &[clip_a],
+            &combined,
+            640,
+            360,
+            30,
+        )
+        .expect_err("expected failure for missing input clip and nonexistent output dir");
+
+        let msg = err.to_string();
+        assert!(msg.contains("exit_code="), "missing exit_code in: {msg}");
+        assert!(msg.contains("stream_copy_stderr="), "missing stream_copy_stderr in: {msg}");
+        assert!(msg.contains("fallback_stderr="), "missing fallback_stderr in: {msg}");
+        assert!(msg.contains("streams=["), "missing streams summary in: {msg}");
+        assert!(msg.contains("free_disk_bytes="), "missing free_disk_bytes in: {msg}");
+    }
 }
