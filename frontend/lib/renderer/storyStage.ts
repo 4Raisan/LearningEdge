@@ -1,5 +1,11 @@
 import { drawWrappedCenteredText } from "./motionVisuals";
 import {
+  drawPixelDitherWipe,
+  drawPixelSparks,
+  drawPixelSpeechBurst,
+  drawPixelTorchEmbers,
+} from "./pixelfx";
+import {
   computeGrammarBlocking,
   computeGrammarCamera,
   createSeededRng,
@@ -940,6 +946,7 @@ function drawStoryEnvironment(
       ctx.beginPath();
       ctx.ellipse(torchX, torchY - 4, 10 * flicker, 18 * flicker, 0, 0, Math.PI * 2);
       ctx.fill();
+      drawPixelTorchEmbers(ctx, torchX, torchY - 12, timeMs, `temple:${torchX}`, 7, 3);
     }
     return;
   }
@@ -1737,6 +1744,11 @@ function renderPixelTheaterStory(
         drawPixelMan(miraPx, 134, "#71C4C0", -1, beat.speaking && isMiraSpeaking);
       }
 
+      drawPixelSparks(pctx, 160, 96, (t % 2) / 2, `pixel:${beat.cueIndex}`, ["#FBBF24", "#71C4C0", "#FFFFFF"], 10, 2);
+      if (beat.progress < 0.08) {
+        drawPixelDitherWipe(pctx, 0, 0, pw, ph, (0.08 - beat.progress) / 0.08, "#080E1C", 4);
+      }
+
       ctx.save();
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(off, 0, 0, width, height);
@@ -2264,10 +2276,11 @@ export function renderStickmanStoryScene(
     }
   }
 
-  // B6 Meme Story: active speaker comic speech starburst marker
+  // B6 Meme Story: active speaker comic speech starburst marker + pixelfx burst
   if (grammar.layoutMode === "comic_split_panels" && beat.speaking) {
     const bx = isMiraSpeaking ? blocking.miraX - 42 : blocking.kaiX + 42;
     const by = blocking.kaiFootY - 210;
+    drawPixelSpeechBurst(ctx, bx, by, beat.progress, "#EF4444", `meme:${beat.cueIndex}`, 10);
     ctx.save();
     ctx.fillStyle = "#FFFFFF";
     ctx.strokeStyle = "#171319";

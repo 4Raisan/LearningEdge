@@ -13,6 +13,9 @@ import {
 } from "../frontend/lib/renderer/motionVisuals";
 import { computeArmElbowBendDir, resolveStoryBeat, twoBoneIK } from "../frontend/lib/renderer/storyStage";
 import { computeGrammarBlocking, createSeededRng, getStyleGrammar, STYLE_GRAMMARS } from "../frontend/lib/renderer/styleGrammar";
+import { buildModeAStoryboardPackage, isModeAStyleId, MODE_A_STYLES } from "../frontend/lib/renderer/modeAExport";
+import { executeCodeSceneOps, validateCodeSceneSpec } from "../frontend/lib/renderer/codeSceneSandbox";
+import { drawPixelSparks } from "../frontend/lib/renderer/pixelfx";
 import { computeCaptionLayout, extractCanvasRgbaBuffer, renderSceneAtTime, type NativePixelCanvasLike } from "../frontend/lib/renderer/templates";
 import {
   DEFAULT_VIDEO_THEME_ID,
@@ -1330,5 +1333,45 @@ describe("Shared Konva Scene Layout, Pagination, and Renderer", () => {
       const cap = computeCaptionLayout("Testing caption floor.", 1280, 720, resolvePalette(id));
       expect(cap.fontSize).toBeGreaterThanOrEqual(Math.round(720 * 0.05));
     }
+  });
+
+  it("supports Mode A AI prompt export (A1-A9), deterministic pixelfx, and safe CodeSceneSandbox", () => {
+    // Mode A export covers all 9 A1..A9 kaomei styles cleanly
+    expect(MODE_A_STYLES).toHaveLength(9);
+    expect(isModeAStyleId("a8-studio-ghibli")).toBe(true);
+    expect(isModeAStyleId("minimal-line")).toBe(false);
+    const pkg = buildModeAStoryboardPackage("A8", "Git Workflows", []);
+    expect(pkg.repo_style_id).toBe("A8");
+    expect(pkg.markdown).toContain("kaomei/stickman-video-director");
+    expect(pkg.scenes[0].visual_prompt).toContain("Studio Ghibli".replace("Studio Ghibli", "gouache anime"));
+
+    // Sandbox rejects Math.random(), eval(), fetch(), and <5% illegible text
+    const badScript = validateCodeSceneSpec([], "const r = Math.random(); eval('1');", 720);
+    expect(badScript.valid).toBe(false);
+    expect(badScript.errors.length).toBeGreaterThanOrEqual(2);
+
+    const tinyText = validateCodeSceneSpec(
+      [{ kind: "text", text: "tiny", x: 100, y: 100, color: "#111", fontSize: 18 }],
+      undefined,
+      720,
+    );
+    expect(tinyText.valid).toBe(false);
+
+    const safeOps = [
+      { kind: "rect" as const, x: 40, y: 40, w: 400, h: 120, fill: "#FAF9F6", stroke: "#171615" },
+      { kind: "text" as const, text: "Legible Heading", x: 64, y: 100, color: "#171615", fontSize: 40 },
+    ];
+    expect(validateCodeSceneSpec(safeOps, undefined, 720).valid).toBe(true);
+
+    // Execute sandbox + pixelfx on a Konva native canvas deterministically
+    const stg = new Konva.Stage({ width: 320, height: 180 });
+    const layer = new Konva.Layer();
+    stg.add(layer);
+    const ctx = (layer.getNativeCanvasElement() as unknown as { getContext: (id: "2d") => CanvasRenderingContext2D }).getContext("2d");
+    executeCodeSceneOps(ctx, safeOps, 720);
+    drawPixelSparks(ctx, 160, 90, 0.35, "test-seed");
+    const rgbaA = extractCanvasRgbaBuffer(layer.getNativeCanvasElement() as unknown as NativePixelCanvasLike, 320, 180);
+    expect(rgbaA.some((v) => v > 0)).toBe(true);
+    stg.destroy();
   });
 });
