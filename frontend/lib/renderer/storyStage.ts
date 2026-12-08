@@ -1,4 +1,13 @@
 import { drawWrappedCenteredText } from "./motionVisuals";
+import {
+  computeGrammarBlocking,
+  computeGrammarCamera,
+  createSeededRng,
+  getStyleGrammar,
+  quantizeTimeForGrammar,
+  type ComputedGrammarBlocking,
+  type StyleGrammarSpec,
+} from "./styleGrammar";
 import type { SceneSpec, SentenceCue, StoryActor } from "./types";
 import { withAlpha } from "./theme";
 import {
@@ -70,6 +79,7 @@ export interface ResolvedStoryBeat {
   camera: StoryCameraKind;
   actors: StoryActor[];
   plateImagePath?: string | null;
+  speaker?: string | null;
 }
 
 const plateImageCache = new Map<string, { status: "loading" | "ready" | "error"; img?: HTMLImageElement }>();
@@ -629,6 +639,12 @@ export function resolveStoryBeat(
     beats[Math.min(beats.length - 1, timing.cueIndex)] ??
     null;
 
+  const resolvedSpeaker =
+    cues.find((c) => c.sentence_index === timing.cueIndex)?.speaker ??
+    scene.narration_speakers?.[timing.cueIndex] ??
+    matched?.speaker ??
+    (timing.cueIndex % 2 === 0 ? "kai" : "mira");
+
   if (matched) {
     const action = normalizeAction(matched.action);
     return {
@@ -648,6 +664,7 @@ export function resolveStoryBeat(
             ? scene.story.cast
             : defaultActorsForAction(action),
       plateImagePath: matched.plate_image_path,
+      speaker: resolvedSpeaker,
     };
   }
 
@@ -662,30 +679,8 @@ export function resolveStoryBeat(
     speaking: timing.speaking,
     progress: timing.progress,
     ...inferred,
+    speaker: resolvedSpeaker,
   };
-}
-
-function getCameraTransform(
-  camera: StoryCameraKind,
-  progress: number,
-  width: number,
-  height: number,
-): { scale: number; tx: number; ty: number } {
-  const eased = easeOutCubic(progress);
-  switch (camera) {
-    case "medium":
-      return { scale: 1.045, tx: -width * 0.022, ty: -height * 0.02 };
-    case "closeup":
-      return { scale: 1.10, tx: -width * 0.05, ty: -height * 0.045 };
-    case "pan_right":
-      return { scale: 1.04, tx: -width * (0.005 + 0.03 * eased), ty: -height * 0.015 };
-    case "push_in": {
-      const s = 1 + 0.08 * eased;
-      return { scale: s, tx: (-width * (s - 1)) / 2, ty: (-height * (s - 1)) / 2 };
-    }
-    default:
-      return { scale: 1, tx: 0, ty: 0 };
-  }
 }
 
 interface StoryPaletteTheme {
@@ -865,11 +860,14 @@ function drawStoryEnvironment(
   timeMs: number,
   palette: MotionPalette,
   st: StoryPaletteTheme,
+  grammar: StyleGrammarSpec,
+  blocking: ComputedGrammarBlocking,
 ): void {
   const t = timeMs / 1000;
-  const floorY = height * 0.77;
+  const floorY = grammar.blocking.floorYRatio * height;
+  const rng = createSeededRng(`${id}:${setting}:${action}`);
 
-  if (id === "greek-myth") {
+  if (grammar.layoutMode === "classical_frieze") {
     const wallGrad = ctx.createLinearGradient(0, 0, 0, height);
     if (setting === "cloud_vault") {
       wallGrad.addColorStop(0, "#101C3B");
@@ -885,7 +883,7 @@ function drawStoryEnvironment(
     ctx.fillStyle = wallGrad;
     ctx.fillRect(0, 0, width, height);
 
-    // Temple frieze + Greek meander border
+    // Temple frieze + Attic Greek meander border
     ctx.fillStyle = "#3A1F16";
     ctx.fillRect(0, 0, width, 66);
     ctx.strokeStyle = "#C99646";
@@ -895,7 +893,16 @@ function drawStoryEnvironment(
       ctx.strokeRect(x, 57, 22, 5);
     }
 
-    // Fluted Doric columns
+    // Elevated stepped marble temple podium
+    ctx.fillStyle = "#C7B599";
+    ctx.fillRect(width * 0.08, floorY, width * 0.84, 16);
+    ctx.fillStyle = "#9D8B70";
+    ctx.fillRect(width * 0.05, floorY + 16, width * 0.90, height - floorY - 16);
+    ctx.strokeStyle = "#6F583F";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(width * 0.08, floorY, width * 0.84, 16);
+
+    // Fluted Doric columns flanking the sanctuary
     for (const colX of [48, width - 98]) {
       const colW = 50;
       const colGrad = ctx.createLinearGradient(colX, 0, colX + colW, 0);
@@ -917,87 +924,200 @@ function drawStoryEnvironment(
       }
     }
 
-    // Animated torch glow
+    // Dual golden sconces
     const flicker = 0.88 + 0.12 * Math.sin(t * 11) + 0.06 * Math.cos(t * 17);
-    const torchX = 144;
-    const torchY = 185;
-    const glow = ctx.createRadialGradient(torchX, torchY, 6, torchX, torchY, 170 * flicker);
-    glow.addColorStop(0, "rgba(255, 214, 118, 0.55)");
-    glow.addColorStop(0.45, "rgba(235, 130, 42, 0.2)");
-    glow.addColorStop(1, "rgba(235, 130, 42, 0)");
-    ctx.fillStyle = glow;
-    ctx.fillRect(torchX - 180, torchY - 180, 360, 360);
-    ctx.fillStyle = "#4A2E1B";
-    ctx.fillRect(torchX - 4, torchY + 6, 8, 40);
-    ctx.fillStyle = "#FFB732";
-    ctx.beginPath();
-    ctx.ellipse(torchX, torchY - 4, 10 * flicker, 18 * flicker, 0, 0, Math.PI * 2);
-    ctx.fill();
-  } else {
-    if (id === "whiteboard") {
-      ctx.fillStyle = "#FFFFFF";
-      ctx.fillRect(0, 0, width, height);
-    } else {
-      drawMotionBackdrop(ctx, width, height, timeMs, palette);
-    }
-    if (id === "colorful-sketch") {
-      ctx.save();
-      ctx.strokeStyle = "#2B2622";
-      ctx.lineWidth = 2;
-      ctx.strokeRect(52, 92, 118, 138);
-      ctx.fillStyle = "#DCE7ED";
-      ctx.fillRect(56, 96, 110, 130);
+    for (const torchX of [144, width - 144]) {
+      const torchY = 185;
+      const glow = ctx.createRadialGradient(torchX, torchY, 6, torchX, torchY, 150 * flicker);
+      glow.addColorStop(0, "rgba(255, 214, 118, 0.52)");
+      glow.addColorStop(0.45, "rgba(235, 130, 42, 0.18)");
+      glow.addColorStop(1, "rgba(235, 130, 42, 0)");
+      ctx.fillStyle = glow;
+      ctx.fillRect(torchX - 160, torchY - 160, 320, 320);
+      ctx.fillStyle = "#4A2E1B";
+      ctx.fillRect(torchX - 4, torchY + 6, 8, 40);
+      ctx.fillStyle = "#FFB732";
       ctx.beginPath();
-      ctx.moveTo(111, 96);
-      ctx.lineTo(111, 226);
-      ctx.moveTo(56, 161);
-      ctx.lineTo(166, 161);
-      ctx.stroke();
-      ctx.restore();
-    } else if (id === "survival-thriller") {
-      ctx.save();
-      const cone = ctx.createLinearGradient(width * 0.25, 0, width * 0.5, floorY);
-      cone.addColorStop(0, "rgba(251, 191, 36, 0.22)");
-      cone.addColorStop(1, "rgba(251, 191, 36, 0)");
-      ctx.fillStyle = cone;
-      ctx.beginPath();
-      ctx.moveTo(width * 0.22, 0);
-      ctx.lineTo(width * 0.08, floorY);
-      ctx.lineTo(width * 0.56, floorY);
-      ctx.closePath();
+      ctx.ellipse(torchX, torchY - 4, 10 * flicker, 18 * flicker, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.restore();
-    } else if (id === "meme-story") {
-      ctx.save();
-      ctx.strokeStyle = "rgba(23, 19, 25, 0.07)";
-      ctx.lineWidth = 2;
-      const cx = width * 0.5;
-      const cy = height * 0.44;
-      for (let a = 0; a < 14; a++) {
-        const ang = (a / 14) * Math.PI * 2 + Math.sin(t) * 0.03;
-        ctx.beginPath();
-        ctx.moveTo(cx + Math.cos(ang) * 260, cy + Math.sin(ang) * 180);
-        ctx.lineTo(cx + Math.cos(ang) * 760, cy + Math.sin(ang) * 520);
-        ctx.stroke();
-      }
-      ctx.restore();
-    } else if (id === "retro-tv") {
-      ctx.save();
-      ctx.fillStyle = Math.sin(t * 5) > 0 ? "#EF4444" : "#7F1D1D";
-      ctx.beginPath();
-      ctx.arc(width - 134, 34, 6, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.font = `700 15px ${palette.monoFont}`;
-      ctx.fillStyle = "#EEF2F6";
-      ctx.textAlign = "left";
-      ctx.textBaseline = "middle";
-      ctx.fillText("CH-03 REC", width - 120, 34);
-      ctx.restore();
     }
+    return;
   }
 
-  // Ground plane or bridge chasm (only cut open chasm during branch_experiment so compare_tools fulcrum never floats)
+  if (grammar.layoutMode === "whiteboard_drawon") {
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillRect(0, 0, width, height);
+    // Dry-erase aluminum frame + marker tray
+    ctx.strokeStyle = "#CBD5E1";
+    ctx.lineWidth = 8;
+    ctx.strokeRect(18, 18, width - 36, height - 36);
+    ctx.fillStyle = "#E2E8F0";
+    ctx.fillRect(28, floorY + 2, width - 56, 12);
+    // Dry-erase marker & eraser silhouettes resting on tray
+    ctx.fillStyle = "#1D4ED8";
+    roundedRectPath(ctx, width * 0.24, floorY - 6, 44, 10, 3);
+    ctx.fill();
+    ctx.fillStyle = "#DC2626";
+    roundedRectPath(ctx, width * 0.30, floorY - 6, 44, 10, 3);
+    ctx.fill();
+    ctx.fillStyle = "#334155";
+    roundedRectPath(ctx, width * 0.68, floorY - 8, 56, 12, 3);
+    ctx.fill();
+  } else {
+    drawMotionBackdrop(ctx, width, height, timeMs, palette);
+  }
+
+  if (grammar.layoutMode === "editorial_asymmetric") {
+    // Minimal right blueprint architectural zone + left quiet cast zone
+    ctx.save();
+    ctx.fillStyle = withAlpha(palette.surface, 0.68);
+    ctx.strokeStyle = withAlpha(st.propStroke, 0.22);
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([6, 6]);
+    roundedRectPath(ctx, width * 0.52, height * 0.17, width * 0.43, floorY - height * 0.19, 12);
+    ctx.fill();
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // Fine registration crosshairs at architectural zone corners
+    for (const [rx, ry] of [
+      [width * 0.52, height * 0.17],
+      [width * 0.95, floorY - height * 0.02],
+    ]) {
+      ctx.strokeStyle = st.accentA;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(rx - 7, ry);
+      ctx.lineTo(rx + 7, ry);
+      ctx.moveTo(rx, ry - 7);
+      ctx.lineTo(rx, ry + 7);
+      ctx.stroke();
+    }
+    ctx.restore();
+  } else if (grammar.layoutMode === "storybook_parallax") {
+    // 3 parallax rolling landscape planes behind cottage window
+    ctx.save();
+    const drift = (t * 8) % width;
+    ctx.fillStyle = withAlpha(st.accentB, 0.10);
+    ctx.beginPath();
+    ctx.moveTo(0, floorY);
+    for (let px = 0; px <= width; px += 64) {
+      ctx.lineTo(px, floorY - 72 - Math.sin((px + drift * 0.4) * 0.008) * 28);
+    }
+    ctx.lineTo(width, floorY);
+    ctx.closePath();
+    ctx.fill();
+
+    // Seeded drifting paper-cutout clouds
+    ctx.fillStyle = "rgba(255, 253, 247, 0.85)";
+    for (let c = 0; c < 3; c++) {
+      const baseCx = (rng() * width * 0.7 + width * 0.15 + t * (6 + c * 3)) % (width + 140) - 70;
+      const cy = height * (0.20 + c * 0.06);
+      roundedRectPath(ctx, baseCx, cy, 88 + c * 14, 24, 12);
+      ctx.fill();
+    }
+
+    // Sketched cottage window left
+    ctx.strokeStyle = "#2B2622";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(48, 92, 108, 128);
+    ctx.fillStyle = "#DCE7ED";
+    ctx.fillRect(52, 96, 100, 120);
+    ctx.beginPath();
+    ctx.moveTo(102, 96);
+    ctx.lineTo(102, 216);
+    ctx.moveTo(52, 156);
+    ctx.lineTo(152, 156);
+    ctx.stroke();
+    ctx.restore();
+  } else if (grammar.layoutMode === "noir_letterbox") {
+    // Overhead interrogation spotlight + seeded slanted rain streaks
+    ctx.save();
+    const cone = ctx.createLinearGradient(width * 0.25, 0, width * 0.56, floorY);
+    cone.addColorStop(0, "rgba(251, 191, 36, 0.26)");
+    cone.addColorStop(1, "rgba(251, 191, 36, 0)");
+    ctx.fillStyle = cone;
+    ctx.beginPath();
+    ctx.moveTo(width * 0.20, 0);
+    ctx.lineTo(width * 0.07, floorY + 20);
+    ctx.lineTo(width * 0.64, floorY + 20);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = "rgba(203, 213, 225, 0.16)";
+    ctx.lineWidth = 1.4;
+    for (let r = 0; r < 24; r++) {
+      const rx = rng() * width;
+      const ry = ((rng() * height + t * (280 + (r % 4) * 50)) % (floorY - 40)) + 20;
+      ctx.beginPath();
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(rx - 14, ry + 32);
+      ctx.stroke();
+    }
+    ctx.restore();
+  } else if (grammar.layoutMode === "comic_split_panels") {
+    // Dynamic 2-panel diagonal comic layout with bold white gutter + radial speedlines
+    ctx.save();
+    ctx.fillStyle = "rgba(254, 249, 195, 0.42)";
+    ctx.strokeStyle = "#171319";
+    ctx.lineWidth = 4;
+    roundedRectPath(ctx, width * 0.04, height * 0.15, width * 0.44, floorY - height * 0.12, 12);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "rgba(224, 242, 254, 0.48)";
+    roundedRectPath(ctx, width * 0.52, height * 0.15, width * 0.44, floorY - height * 0.12, 12);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.strokeStyle = "rgba(23, 19, 25, 0.08)";
+    ctx.lineWidth = 2;
+    const cx = width * 0.5;
+    const cy = height * 0.45;
+    for (let a = 0; a < 14; a++) {
+      const ang = (a / 14) * Math.PI * 2 + Math.sin(t) * 0.025;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(ang) * 240, cy + Math.sin(ang) * 160);
+      ctx.lineTo(cx + Math.cos(ang) * 760, cy + Math.sin(ang) * 500);
+      ctx.stroke();
+    }
+    ctx.restore();
+  } else if (grammar.layoutMode === "avatar_pip_stage") {
+    // Left oversized prop canvas + Right host pod stack
+    ctx.save();
+    ctx.fillStyle = withAlpha("#FFFFFF", 0.94);
+    ctx.strokeStyle = withAlpha(st.accentA, 0.35);
+    ctx.lineWidth = 2.5;
+    roundedRectPath(ctx, width * 0.04, height * 0.16, width * 0.62, floorY - height * 0.13, 18);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = withAlpha("#0F172A", 0.05);
+    roundedRectPath(ctx, width * 0.69, height * 0.16, width * 0.27, floorY - height * 0.13, 18);
+    ctx.fill();
+    ctx.restore();
+  } else if (grammar.layoutMode === "crt_broadcast") {
+    // Broadcast studio backdrop inside CRT screen + scanline band
+    ctx.save();
+    ctx.strokeStyle = "rgba(94, 234, 212, 0.08)";
+    ctx.lineWidth = 1;
+    for (let sy = 40; sy < height - 40; sy += 6) {
+      ctx.beginPath();
+      ctx.moveTo(width * 0.08, sy);
+      ctx.lineTo(width * 0.92, sy);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Ground plane or bridge chasm
   ctx.save();
+  if (grammar.layoutMode === "avatar_pip_stage") {
+    // Only floor left prop stage, not host column
+    ctx.fillStyle = st.floorColor;
+    ctx.fillRect(width * 0.04, floorY, width * 0.62, 16);
+    ctx.restore();
+    return;
+  }
   if (setting === "bridge" && action === "branch_experiment") {
     ctx.fillStyle = st.floorColor;
     ctx.fillRect(0, floorY, width * 0.34, height - floorY);
@@ -1023,9 +1143,69 @@ function drawStoryEnvironment(
     ctx.stroke();
   }
   ctx.restore();
+  void blocking;
 }
 
 function drawStoryPropStage(
+  ctx: CanvasRenderingContext2D,
+  id: string,
+  beat: ResolvedStoryBeat,
+  width: number,
+  height: number,
+  timeMs: number,
+  palette: MotionPalette,
+  st: StoryPaletteTheme,
+  grammar: StyleGrammarSpec,
+  blocking: ComputedGrammarBlocking,
+): { kaiHandTarget: { x: number; y: number }; miraHandTarget: { x: number; y: number } } {
+  const baseCx = width * 0.5;
+  const baseCy = height * 0.77;
+  const cx = blocking.propCenterX;
+  const cy = grammar.blocking.floorYRatio * height;
+  const s = blocking.propScale;
+
+  const mapPt = (pt: { x: number; y: number }) => ({
+    x: cx + (pt.x - baseCx) * s,
+    y: cy + (pt.y - baseCy) * s,
+  });
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(s, s);
+  ctx.translate(-baseCx, -baseCy);
+  const rawTargets = drawStoryPropStageBase(ctx, id, beat, width, height, timeMs, palette, st);
+  ctx.restore();
+
+  // Animated marker tip following the reveal front on B9 Whiteboard
+  if (grammar.layoutMode === "whiteboard_drawon" && beat.progress < 0.75) {
+    const reveal = clamp01(seg(beat.progress, 0, 0.45) * 1.15);
+    if (reveal > 0.04 && reveal < 0.99) {
+      const tipX = width * 0.14 + width * 0.72 * reveal;
+      const tipY = cy - 95 + Math.sin(beat.progress * 26) * 28;
+      ctx.save();
+      ctx.translate(tipX, tipY);
+      ctx.rotate(-0.48);
+      ctx.fillStyle = "#1D4ED8";
+      roundedRectPath(ctx, -4, -34, 9, 28, 3);
+      ctx.fill();
+      ctx.fillStyle = "#0F172A";
+      ctx.beginPath();
+      ctx.moveTo(-3, -6);
+      ctx.lineTo(5, -6);
+      ctx.lineTo(1, 3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  return {
+    kaiHandTarget: mapPt(rawTargets.kaiHandTarget),
+    miraHandTarget: mapPt(rawTargets.miraHandTarget),
+  };
+}
+
+function drawStoryPropStageBase(
   ctx: CanvasRenderingContext2D,
   id: string,
   beat: ResolvedStoryBeat,
@@ -1049,9 +1229,9 @@ function drawStoryPropStage(
 
   if (beat.action === "save_local_revision") {
     // Physical local desk + computer / inscribed ledger with locking revision nodes
-    const deskX = width * 0.36;
+    const deskX = width * 0.30;
     const deskY = floorY - 76;
-    const deskW = width * 0.44;
+    const deskW = width * 0.40;
 
     // Desk slab & legs
     ctx.fillStyle = st.benchColor;
@@ -1438,8 +1618,10 @@ function renderPixelTheaterStory(
   palette: MotionPalette,
   beat: ResolvedStoryBeat,
   caption: StoryCaptionLayout | null,
+  grammar: StyleGrammarSpec,
 ): void {
-  const t = timeMs / 1000;
+  const qMs = quantizeTimeForGrammar(timeMs, grammar);
+  const t = qMs / 1000;
   const pw = 320;
   const ph = 180;
   const off = createOffscreenCanvas(ctx, pw, ph);
@@ -1459,12 +1641,13 @@ function renderPixelTheaterStory(
       pctx.fillStyle = "#080E1C";
       pctx.fillRect(277, 14, 5, 5);
 
-      // City silhouette background
+      // Quantized parallax city silhouette background
+      const camOffset = Math.round(Math.sin(t * 1.4) * 3);
       const buildings: Array<[number, number, number, string]> = [
-        [10, 56, 46, "#131C31"],
-        [62, 42, 42, "#18233D"],
-        [218, 48, 44, "#162038"],
-        [266, 38, 46, "#131C31"],
+        [18 + camOffset, 56, 46, "#131C31"],
+        [72 + camOffset, 42, 42, "#18233D"],
+        [208 + camOffset, 48, 44, "#162038"],
+        [258 + camOffset, 38, 46, "#131C31"],
       ];
       for (const [bx, by, bw, col] of buildings) {
         pctx.fillStyle = col;
@@ -1477,15 +1660,22 @@ function renderPixelTheaterStory(
         }
       }
 
+      // Stage theater curtains left & right (unique B7 Pixel Theater silhouette)
+      pctx.fillStyle = "#5B1A26";
+      pctx.fillRect(0, 0, 14, 134);
+      pctx.fillRect(pw - 14, 0, 14, 134);
+      pctx.fillStyle = "#7F2536";
+      pctx.fillRect(0, 0, 6, 134);
+      pctx.fillRect(pw - 6, 0, 6, 134);
+
       // Ground sidewalk
       pctx.fillStyle = "#1E293B";
       pctx.fillRect(0, 134, pw, 12);
       pctx.fillStyle = "#0F172A";
       pctx.fillRect(0, 146, pw, 34);
 
-      // Pixel action props in center (110..210)
+      // Pixel action props centered between sprites
       if (beat.action === "push_to_cloud") {
-        // Cloud tower upper-center + pixel packet flying up
         pctx.fillStyle = "#71C4C0";
         pctx.fillRect(142, 42, 36, 16);
         pctx.fillRect(148, 36, 24, 6);
@@ -1494,14 +1684,12 @@ function renderPixelTheaterStory(
         const py = Math.round(112 - Math.sin(u * Math.PI) * 58);
         pctx.fillStyle = "#FBBF24";
         pctx.fillRect(px - 4, py - 3, 8, 6);
-      } else if (beat.action === "review_and_merge" || beat.action === "compare_tools") {
-        // Shared workbench + approval seal
+      } else if (beat.action === "review_and_merge" || beat.action === "compare_tools" || beat.action === "hand_off") {
         pctx.fillStyle = "#334155";
         pctx.fillRect(136, 114, 48, 20);
         pctx.fillStyle = beat.progress > 0.58 ? "#22C55E" : "#38BDF8";
         pctx.fillRect(150, 96, 20, 16);
       } else {
-        // Local desk + v1..v3 revision chain
         pctx.fillStyle = "#334155";
         pctx.fillRect(114, 116, 86, 18);
         for (let i = 0; i < 3; i++) {
@@ -1512,7 +1700,7 @@ function renderPixelTheaterStory(
         }
       }
 
-      const drawPixelMan = (ox: number, oy: number, col: string, dir: 1 | -1) => {
+      const drawPixelMan = (ox: number, oy: number, col: string, dir: 1 | -1, talking: boolean) => {
         pctx.fillStyle = col;
         pctx.fillRect(ox - 4, oy - 33, 9, 1);
         pctx.fillRect(ox - 5, oy - 32, 1, 7);
@@ -1520,6 +1708,11 @@ function renderPixelTheaterStory(
         pctx.fillRect(ox - 4, oy - 25, 9, 1);
         pctx.fillRect(ox + dir * 2 - 1, oy - 30, 1, 2);
         pctx.fillRect(ox + dir * 2 + 2, oy - 30, 1, 2);
+        if (talking) {
+          pctx.fillStyle = "#FBBF24";
+          pctx.fillRect(ox + dir * 2, oy - 27, 2, 1);
+          pctx.fillStyle = col;
+        }
         pctx.fillRect(ox, oy - 24, 1, 13);
         pctx.fillRect(ox - 3, oy - 11, 2, 1);
         pctx.fillRect(ox - 4, oy - 10, 1, 10);
@@ -1536,9 +1729,12 @@ function renderPixelTheaterStory(
       };
 
       const walkBob = Math.abs(Math.sin(t * 3)) > 0.7 ? -1 : 0;
-      drawPixelMan(78, 134 + walkBob, "#FFFFFF", 1);
+      const isMiraSpeaking = (beat.speaker ?? "").toLowerCase() === "mira";
+      const kaiPx = Math.round(grammar.blocking.kaiSlotX * pw) + camOffset;
+      const miraPx = Math.round(grammar.blocking.miraSlotX * pw) + camOffset;
+      drawPixelMan(kaiPx, 134 + walkBob, "#FFFFFF", 1, beat.speaking && !isMiraSpeaking);
       if (beat.actors.length > 1) {
-        drawPixelMan(242, 134, "#71C4C0", -1);
+        drawPixelMan(miraPx, 134, "#71C4C0", -1, beat.speaking && isMiraSpeaking);
       }
 
       ctx.save();
@@ -1548,17 +1744,29 @@ function renderPixelTheaterStory(
     }
   }
 
-  // Crisp top cause->effect pixel ribbon (y=24..64)
-  drawStoryStateBanner(ctx, width, scene.title, beat, palette, true);
+  drawStoryStateBanner(ctx, width, scene.title, beat, palette, true, grammar);
 
   if (caption && caption.lines.length > 0) {
+    const safeFont = Math.max(Math.round(height * 0.05), caption.fontSize);
+    const spkLabel = (beat.speaker ?? "KAI").toUpperCase();
     ctx.save();
     ctx.fillStyle = "#080E1C";
     ctx.fillRect(caption.boxX, caption.boxY, caption.boxWidth, caption.boxHeight);
     ctx.strokeStyle = "#71C4C0";
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 3;
     ctx.strokeRect(caption.boxX, caption.boxY, caption.boxWidth, caption.boxHeight);
-    ctx.font = `700 ${caption.fontSize}px ${palette.monoFont}`;
+
+    // RPG Speaker nameplate tab atop dialogue box
+    ctx.fillStyle = "#1E293B";
+    ctx.fillRect(caption.boxX + 18, caption.boxY - 22, 110, 22);
+    ctx.strokeRect(caption.boxX + 18, caption.boxY - 22, 110, 22);
+    ctx.font = `700 13px ${palette.monoFont}`;
+    ctx.fillStyle = "#FBBF24";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(spkLabel, caption.boxX + 73, caption.boxY - 11);
+
+    ctx.font = `700 ${safeFont}px ${palette.monoFont}`;
     ctx.fillStyle = "#FFF0CC";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -1576,39 +1784,130 @@ function drawStoryStateBanner(
   beat: ResolvedStoryBeat,
   palette: MotionPalette,
   darkBg: boolean,
+  grammar: StyleGrammarSpec,
 ): void {
-  drawWrappedCenteredText(
-    ctx,
-    title,
-    width * 0.5,
-    12,
-    width - 220,
-    1,
-    26,
-    20,
-    palette.displayWeight,
-    palette.displayFont,
-    darkBg ? "#FBEBD0" : palette.textPrimary,
-  );
-
-  // Compact cause -> effect story state ribbon well clear of stage props and captions
   const label = `${beat.cause}  ->  ${beat.effect}`;
   ctx.save();
-  ctx.font = `600 15px ${palette.bodyFont}`;
-  const pillW = Math.min(width - 140, Math.max(260, ctx.measureText(label).width + 36));
-  const pillX = (width - pillW) / 2;
-  const pillY = 74;
-  roundedRectPath(ctx, pillX, pillY, pillW, 30, 15);
-  ctx.fillStyle = darkBg ? "rgba(15, 23, 42, 0.72)" : withAlpha(palette.surface, 0.92);
-  ctx.fill();
-  ctx.strokeStyle = darkBg ? "rgba(229, 178, 76, 0.55)" : withAlpha(palette.accentPrimary, 0.45);
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-  ctx.fillStyle = darkBg ? "#FDE68A" : palette.textSecondary;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText(label, width / 2, pillY + 15);
-  ctx.restore();
+
+  switch (grammar.bannerStyle) {
+    case "hairline_left": {
+      // B1 Minimal Line: editorial left-aligned title + thin accent rule
+      ctx.font = `700 24px ${palette.displayFont}`;
+      ctx.fillStyle = palette.textPrimary;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.fillText(title, width * 0.06, 20, width * 0.44);
+      ctx.strokeStyle = palette.accentPrimary;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(width * 0.06, 52);
+      ctx.lineTo(width * 0.44, 52);
+      ctx.stroke();
+      ctx.font = `600 14px ${palette.monoFont}`;
+      ctx.fillStyle = palette.textSecondary;
+      ctx.fillText(label, width * 0.06, 60, width * 0.44);
+      ctx.restore();
+      return;
+    }
+    case "noir_slug": {
+      // B4 Survival Thriller: stark cinema scene slug inside top letterbox matte
+      ctx.font = `700 22px ${palette.displayFont}`;
+      ctx.fillStyle = "#F8FAFC";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(title.toUpperCase(), width * 0.06, 26, width * 0.56);
+      ctx.font = `700 14px ${palette.monoFont}`;
+      ctx.fillStyle = "#EF4444";
+      ctx.textAlign = "right";
+      ctx.fillText(label, width * 0.94, 26, width * 0.34);
+      ctx.restore();
+      return;
+    }
+    case "crt_osd": {
+      // B3 Retro TV: broadcast OSD banner anchored cleanly inside top tube bevel
+      ctx.font = `700 21px ${palette.monoFont}`;
+      ctx.fillStyle = "#5EEAD4";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(title, width * 0.11, 34, width * 0.58);
+      ctx.fillStyle = "rgba(16, 30, 40, 0.86)";
+      roundedRectPath(ctx, width * 0.11, 62, Math.min(width * 0.48, 460), 28, 4);
+      ctx.fill();
+      ctx.font = `600 14px ${palette.monoFont}`;
+      ctx.fillStyle = "#FBBF24";
+      ctx.fillText(label, width * 0.125, 76, width * 0.45);
+      ctx.restore();
+      return;
+    }
+    case "comic_blast": {
+      // B6 Meme Story: bold tilted comic box with hard offset shadow
+      ctx.font = `700 25px ${palette.displayFont}`;
+      ctx.fillStyle = "#171319";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.fillText(title, width * 0.5, 14, width - 200);
+      ctx.font = `700 15px ${palette.bodyFont}`;
+      const bw = Math.min(width - 180, Math.max(280, ctx.measureText(label).width + 44));
+      const bx = (width - bw) / 2;
+      ctx.fillStyle = "#171319";
+      ctx.fillRect(bx + 4, 54, bw, 32);
+      ctx.fillStyle = "#FEF08A";
+      ctx.strokeStyle = "#171319";
+      ctx.lineWidth = 2.6;
+      ctx.fillRect(bx, 50, bw, 32);
+      ctx.strokeRect(bx, 50, bw, 32);
+      ctx.fillStyle = "#171319";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, width * 0.5, 66);
+      ctx.restore();
+      return;
+    }
+    case "speaker_pill": {
+      // B5 Avatar Explainer: left-stage header + speaker indicator badge
+      const spk = (beat.speaker ?? "Kai").toUpperCase();
+      ctx.font = `700 24px ${palette.displayFont}`;
+      ctx.fillStyle = palette.textPrimary;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(title, width * 0.05, 34, width * 0.58);
+      ctx.font = `700 14px ${palette.monoFont}`;
+      ctx.fillStyle = palette.accentPrimary;
+      ctx.fillText(`SPEAKING: ${spk} · ${label}`, width * 0.05, 68, width * 0.58);
+      ctx.restore();
+      return;
+    }
+    default: {
+      drawWrappedCenteredText(
+        ctx,
+        title,
+        width * 0.5,
+        12,
+        width - 220,
+        1,
+        26,
+        20,
+        palette.displayWeight,
+        palette.displayFont,
+        darkBg ? "#FBEBD0" : palette.textPrimary,
+      );
+
+      ctx.font = `600 15px ${palette.bodyFont}`;
+      const pillW = Math.min(width - 140, Math.max(260, ctx.measureText(label).width + 36));
+      const pillX = (width - pillW) / 2;
+      const pillY = 74;
+      roundedRectPath(ctx, pillX, pillY, pillW, 30, 15);
+      ctx.fillStyle = darkBg ? "rgba(15, 23, 42, 0.72)" : withAlpha(palette.surface, 0.92);
+      ctx.fill();
+      ctx.strokeStyle = darkBg ? "rgba(229, 178, 76, 0.55)" : withAlpha(palette.accentPrimary, 0.45);
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = darkBg ? "#FDE68A" : palette.textSecondary;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, width / 2, pillY + 15);
+      ctx.restore();
+    }
+  }
 }
 
 function drawStoryCaption(
@@ -1620,6 +1919,7 @@ function drawStoryCaption(
   caption: StoryCaptionLayout | null,
 ): void {
   if (!caption || caption.lines.length === 0) return;
+  const safeFont = Math.max(Math.round(height * 0.05), caption.fontSize);
   ctx.save();
   if (id === "greek-myth") {
     const bottomGrad = ctx.createLinearGradient(0, height - 150, 0, height);
@@ -1628,7 +1928,7 @@ function drawStoryCaption(
     ctx.fillStyle = bottomGrad;
     ctx.fillRect(0, height - 150, width, 150);
 
-    ctx.font = `700 ${caption.fontSize}px ${palette.displayFont}`;
+    ctx.font = `700 ${safeFont}px ${palette.displayFont}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.strokeStyle = "#1B0F09";
@@ -1641,7 +1941,7 @@ function drawStoryCaption(
       ctx.fillText(ln, width / 2, cy);
     });
   } else if (id === "whiteboard") {
-    ctx.font = `600 ${caption.fontSize}px ${palette.bodyFont}`;
+    ctx.font = `600 ${safeFont}px ${palette.bodyFont}`;
     ctx.fillStyle = "#111827";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -1662,7 +1962,7 @@ function drawStoryCaption(
     ctx.strokeStyle = palette.captionBorder;
     ctx.lineWidth = id === "colorful-sketch" || id === "meme-story" ? 2 : 1.4;
     ctx.stroke();
-    ctx.font = `${palette.captionWeight} ${caption.fontSize}px ${palette.bodyFont}`;
+    ctx.font = `${palette.captionWeight} ${safeFont}px ${palette.bodyFont}`;
     ctx.fillStyle = palette.captionInk;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -1673,9 +1973,68 @@ function drawStoryCaption(
   ctx.restore();
 }
 
+function drawStyleFramingOverlay(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  beat: ResolvedStoryBeat,
+  timeMs: number,
+  grammar: StyleGrammarSpec,
+): void {
+  ctx.save();
+  if (grammar.layoutMode === "noir_letterbox") {
+    // 2.39:1 top matte cinema bar (keep bottom open/subtle gradient so captions remain readable)
+    const barH = Math.round(height * grammar.camera.letterboxRatio * 0.72);
+    ctx.fillStyle = "#04070E";
+    ctx.fillRect(0, 0, width, barH);
+    const vig = ctx.createRadialGradient(width * 0.5, height * 0.5, width * 0.25, width * 0.5, height * 0.5, width * 0.72);
+    vig.addColorStop(0, "rgba(0,0,0,0)");
+    vig.addColorStop(1, "rgba(2,6,14,0.52)");
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, width, height);
+  } else if (grammar.layoutMode === "crt_broadcast") {
+    // Rounded CRT outer tube bezel frame + VHF sync pulse at beat start
+    ctx.strokeStyle = "#080D14";
+    ctx.lineWidth = 42;
+    roundedRectPath(ctx, 18, 12, width - 36, height - 24, 34);
+    ctx.stroke();
+    ctx.strokeStyle = "#334155";
+    ctx.lineWidth = 3;
+    roundedRectPath(ctx, 38, 30, width - 76, height - 60, 22);
+    ctx.stroke();
+
+    // Live CH-03 tally dot & timecode overlay
+    const pulse = Math.sin((timeMs / 1000) * 5) > 0;
+    ctx.fillStyle = pulse ? "#EF4444" : "#7F1D1D";
+    ctx.beginPath();
+    ctx.arc(width - 165, 52, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.font = `700 14px monospace`;
+    ctx.fillStyle = "#E2E8F0";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText("CH-03 ON AIR", width - 151, 52);
+
+    if (beat.progress < 0.08) {
+      // VHS sync tear bar at beat transitions
+      ctx.fillStyle = "rgba(94, 234, 212, 0.22)";
+      ctx.fillRect(42, height * 0.34, width - 84, 8);
+    }
+  } else if (grammar.layoutMode === "classical_frieze") {
+    // Bottom temple framing rail tint
+    const vig = ctx.createRadialGradient(width * 0.5, height * 0.45, width * 0.3, width * 0.5, height * 0.5, width * 0.72);
+    vig.addColorStop(0, "rgba(0,0,0,0)");
+    vig.addColorStop(1, "rgba(20,10,5,0.34)");
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, width, height);
+  }
+  ctx.restore();
+}
+
 /**
  * Full-frame animated Stickman Story Stage renderer for B1–B9 treatments
- * (kaomei/stickman-video-director Code Engine B reference). Zero slide chrome or card sidebar.
+ * (kaomei/stickman-video-director Code Engine B reference) driven by per-style
+ * directing grammars in `styleGrammar.ts`.
  */
 export function renderStickmanStoryScene(
   ctx: CanvasRenderingContext2D,
@@ -1694,100 +2053,242 @@ export function renderStickmanStoryScene(
 ): void {
   const { width, height, caption } = opts;
   const id = palette.name;
-  const t = timeMs / 1000;
-  const beat = resolveStoryBeat(scene, cues, timeMs, opts.sceneDurationMs, id);
+  const grammar = getStyleGrammar(id);
+  const effectiveTimeMs = quantizeTimeForGrammar(timeMs, grammar);
+  const t = effectiveTimeMs / 1000;
+  const beat = resolveStoryBeat(scene, cues, effectiveTimeMs, opts.sceneDurationMs, id);
 
   // Optional B8 illustrated plate compositing when an external plate image is supplied & loaded
   const plateImg = getLoadedPlateImage(beat.plateImagePath);
   if (plateImg) {
-    const cam = getCameraTransform(beat.camera, beat.progress, width, height);
+    const cam = computeGrammarCamera(grammar, beat.camera, beat.progress, effectiveTimeMs, width, height);
     ctx.save();
     ctx.translate(cam.tx, cam.ty);
     ctx.scale(cam.scale, cam.scale);
     ctx.drawImage(plateImg, 0, 0, width, height);
     ctx.restore();
-    drawStoryStateBanner(ctx, width, scene.title, beat, palette, true);
+    drawStoryStateBanner(ctx, width, scene.title, beat, palette, true, grammar);
     drawStoryCaption(ctx, id, width, height, palette, caption);
     return;
   }
 
-  if (id === "pixel-theater") {
-    renderPixelTheaterStory(ctx, scene, width, height, timeMs, palette, beat, caption);
+  if (grammar.layoutMode === "pixel_rpg_stage") {
+    renderPixelTheaterStory(ctx, scene, width, height, effectiveTimeMs, palette, beat, caption, grammar);
     return;
   }
 
   const st = styleTheme(id, palette);
-  const cam = getCameraTransform(beat.camera, beat.progress, width, height);
+  const cam = computeGrammarCamera(grammar, beat.camera, beat.progress, effectiveTimeMs, width, height);
+  const blocking = computeGrammarBlocking(grammar, beat.actors, beat.speaker, width, height);
 
   ctx.save();
   ctx.translate(cam.tx, cam.ty);
+  if (cam.tiltRad !== 0) {
+    ctx.translate(width / 2, height / 2);
+    ctx.rotate(cam.tiltRad);
+    ctx.translate(-width / 2, -height / 2);
+  }
   ctx.scale(cam.scale, cam.scale);
 
-  // 1. Setting background + floor/chasm
-  drawStoryEnvironment(ctx, id, beat.setting, beat.action, width, height, timeMs, palette, st);
+  // 1. Environment & stage geometry driven by active grammar
+  drawStoryEnvironment(ctx, id, beat.setting, beat.action, width, height, effectiveTimeMs, palette, st, grammar, blocking);
 
-  // 2. Physical props & visible cause-and-effect state changes
-  const targets = drawStoryPropStage(ctx, id, beat, width, height, timeMs, palette, st);
+  // 2. Physical props positioned in grammar's designated stage zone
+  const targets = drawStoryPropStage(ctx, id, beat, width, height, effectiveTimeMs, palette, st, grammar, blocking);
 
-  // 3. Recurring named cast acting directly on the props via 2-bone IK
-  const floorY = height * 0.77;
-  const kai = beat.actors[0] ?? { id: "kai", name: "Kai", pose: "work", x_slot: 0.22, facing: 1 };
-  const kaiWalk = kai.pose === "walk" || beat.progress < 0.18 ? t * 7 : null;
-  const kaiX = (kai.x_slot ?? 0.22) * width;
+  // 3. Grammar-specific cast blocking & active speaker focus
+  const isMiraSpeaking = (beat.speaker ?? "").toLowerCase() === "mira";
+  const kai = beat.actors[0] ?? { id: "kai", name: "Kai", pose: "work", x_slot: grammar.blocking.kaiSlotX, facing: 1 };
+  const kaiWalk = kai.pose === "walk" || (grammar.motion.tempo !== "deliberate" && beat.progress < 0.16) ? t * 7 : null;
   const kaiSwing = Math.sin(t * 2.6) * 6;
   const miraSwing = Math.cos(t * 2.6) * 6;
+  const limbW = grammar.treatment.limbWidth;
 
-  drawStoryPuppet(ctx, {
-    x: kaiX,
-    footY: floorY,
-    scale: id === "meme-story" ? 1.38 : 1.32,
-    limbColor: st.limb,
-    headFill: st.kaiHead,
-    limbWidth: id === "meme-story" ? 5.6 : 4,
-    handStyle: id === "survival-thriller" ? "white_glove" : "round",
-    hairTufts: id === "minimal-line" || id === "whiteboard",
-    dotEyes: id === "colorful-sketch",
-    tunicColor: st.kaiTunic,
-    crownColor: id === "greek-myth" ? st.kaiCrown : null,
-    beardColor: id === "greek-myth" ? "#9A4A23" : null,
-    facing: 1,
-    walkPhase: kaiWalk,
-    blink: (t % 3.4) > 3.22,
-    mouthState: beat.speaking && Math.sin(t * 14) > -0.05 ? "talk" : "smile",
-    eyebrowMood: id === "survival-thriller" || id === "meme-story" ? "focused" : "raised",
-    rightTarget: { x: targets.kaiHandTarget.x, y: targets.kaiHandTarget.y + kaiSwing },
-    leftTarget: { x: kaiX - 34, y: floorY - 102 + Math.cos(t * 2.2) * 7 },
-  });
+  if (grammar.layoutMode === "avatar_pip_stage") {
+    // Draw stacked Speaker Pods on right column (active speaker prominent & highlighted)
+    for (const pod of [
+      {
+        who: "kai",
+        label: "KAI",
+        x: blocking.kaiX,
+        footY: blocking.kaiFootY,
+        scale: blocking.kaiScale,
+        active: !isMiraSpeaking,
+        headFill: st.kaiHead,
+        tunic: st.kaiTunic,
+        headband: null as string | null,
+      },
+      {
+        who: "mira",
+        label: "MIRA",
+        x: blocking.miraX,
+        footY: blocking.miraFootY,
+        scale: blocking.miraScale,
+        active: isMiraSpeaking,
+        headFill: st.miraHead,
+        tunic: st.miraTunic,
+        headband: st.miraHeadband,
+      },
+    ]) {
+      const podW = pod.active ? 228 : 176;
+      const podH = pod.active ? 186 : 132;
+      const podX = pod.x - podW / 2;
+      const podY = pod.footY - podH + 14;
+      ctx.save();
+      ctx.fillStyle = pod.active ? "#FFFFFF" : "#F1F5F9";
+      ctx.strokeStyle = pod.active ? st.accentA : "#CBD5E1";
+      ctx.lineWidth = pod.active ? 4 : 2;
+      roundedRectPath(ctx, podX, podY, podW, podH, 16);
+      ctx.fill();
+      ctx.stroke();
+      ctx.clip();
 
-  if (beat.actors.length > 1) {
-    const mira = beat.actors[1];
-    const miraX = (mira.x_slot ?? 0.78) * width;
+      drawStoryPuppet(ctx, {
+        x: pod.x,
+        footY: pod.footY + 46,
+        scale: pod.scale,
+        limbColor: st.limb,
+        headFill: pod.headFill,
+        limbWidth: limbW,
+        handStyle: grammar.treatment.handStyle,
+        hairTufts: grammar.treatment.hairTufts,
+        dotEyes: grammar.treatment.dotEyes,
+        tunicColor: pod.tunic,
+        headbandColor: pod.headband,
+        facing: -1,
+        blink: ((t + (pod.who === "mira" ? 1.1 : 0)) % 3.4) > 3.22,
+        mouthState: beat.speaking && pod.active && Math.sin(t * 14) > -0.05 ? "talk" : "smile",
+        eyebrowMood: "raised",
+        leftTarget: { x: pod.x - 42, y: pod.footY - 64 + kaiSwing },
+        rightTarget: { x: pod.x + 42, y: pod.footY - 72 },
+      });
+
+      ctx.fillStyle = pod.active ? st.accentA : "#64748B";
+      roundedRectPath(ctx, podX + 10, podY + 10, 74, 22, 11);
+      ctx.fill();
+      ctx.fillStyle = "#FFFFFF";
+      ctx.font = `700 12px ${palette.monoFont}`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(pod.label, podX + 47, podY + 21);
+      ctx.restore();
+    }
+  } else {
+    // Kai Puppet
     drawStoryPuppet(ctx, {
-      x: miraX,
-      footY: floorY,
-      scale: id === "meme-story" ? 1.36 : 1.3,
+      x: blocking.kaiX,
+      footY: blocking.kaiFootY,
+      scale: blocking.kaiScale,
       limbColor: st.limb,
-      headFill: st.miraHead,
-      limbWidth: id === "meme-story" ? 5.6 : 4,
-      handStyle: id === "survival-thriller" ? "white_glove" : "round",
-      hairTufts: id === "whiteboard",
-      dotEyes: id === "colorful-sketch",
-      headbandColor: st.miraHeadband,
-      tunicColor: st.miraTunic,
-      facing: -1,
-      blink: ((t + 1.1) % 3.7) > 3.52,
-      mouthState: beat.progress > 0.65 ? "smile" : beat.speaking && Math.cos(t * 12) > 0.2 ? "talk" : "calm",
-      eyebrowMood: "raised",
-      leftTarget: { x: targets.miraHandTarget.x, y: targets.miraHandTarget.y + miraSwing },
-      rightTarget: { x: miraX + 34, y: floorY - 102 + Math.sin(t * 2.2) * 7 },
+      headFill: st.kaiHead,
+      limbWidth: limbW,
+      handStyle: grammar.treatment.handStyle,
+      hairTufts: grammar.treatment.hairTufts,
+      dotEyes: grammar.treatment.dotEyes,
+      tunicColor: st.kaiTunic,
+      crownColor: grammar.treatment.costume === "hellenic" ? st.kaiCrown : null,
+      beardColor: grammar.treatment.costume === "hellenic" ? "#9A4A23" : null,
+      facing: 1,
+      walkPhase: kaiWalk,
+      blink: (t % 3.4) > 3.22,
+      mouthState: beat.speaking && !isMiraSpeaking && Math.sin(t * 14) > -0.05 ? "talk" : "smile",
+      eyebrowMood: grammar.treatment.eyebrowMood,
+      rightTarget: { x: targets.kaiHandTarget.x, y: targets.kaiHandTarget.y + kaiSwing },
+      leftTarget: { x: blocking.kaiX - 34 * blocking.kaiScale, y: blocking.kaiFootY - 90 * blocking.kaiScale + Math.cos(t * 2.2) * 7 },
     });
+
+    if (blocking.hasMira) {
+      if (grammar.blocking.miraMode === "pip_monitor") {
+        // B3 Retro TV: frame Mira inside inset Picture-in-Picture studio monitor!
+        const monX = width * 0.63;
+        const monY = height * 0.25;
+        const monW = width * 0.24;
+        const monH = height * 0.37;
+        ctx.save();
+        ctx.fillStyle = "#0F172A";
+        ctx.strokeStyle = isMiraSpeaking ? "#F59E0B" : "#5EEAD4";
+        ctx.lineWidth = isMiraSpeaking ? 4 : 2.5;
+        roundedRectPath(ctx, monX, monY, monW, monH, 10);
+        ctx.fill();
+        ctx.stroke();
+        ctx.clip();
+
+        // Monitor lower-third waveform bar
+        ctx.fillStyle = "rgba(94, 234, 212, 0.16)";
+        ctx.fillRect(monX, monY + monH - 36, monW, 36);
+        ctx.fillStyle = "#5EEAD4";
+        ctx.font = `700 13px ${palette.monoFont}`;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(isMiraSpeaking ? "REMOTE · SPEAKING" : "REMOTE · MIRA", monX + 12, monY + monH - 18);
+
+        drawStoryPuppet(ctx, {
+          x: monX + monW * 0.52,
+          footY: monY + monH + 42,
+          scale: blocking.miraScale,
+          limbColor: st.limb,
+          headFill: st.miraHead,
+          limbWidth: limbW,
+          handStyle: grammar.treatment.handStyle,
+          headbandColor: st.miraHeadband,
+          tunicColor: st.miraTunic,
+          facing: -1,
+          blink: ((t + 1.1) % 3.7) > 3.52,
+          mouthState: beat.speaking && isMiraSpeaking && Math.cos(t * 14) > -0.05 ? "talk" : "calm",
+          eyebrowMood: "raised",
+          leftTarget: { x: monX + monW * 0.24, y: monY + monH * 0.72 + miraSwing },
+          rightTarget: { x: monX + monW * 0.78, y: monY + monH * 0.72 },
+        });
+        ctx.restore();
+      } else {
+        drawStoryPuppet(ctx, {
+          x: blocking.miraX,
+          footY: blocking.miraFootY,
+          scale: blocking.miraScale,
+          limbColor: st.limb,
+          headFill: st.miraHead,
+          limbWidth: limbW,
+          handStyle: grammar.treatment.handStyle,
+          hairTufts: grammar.treatment.hairTufts,
+          dotEyes: grammar.treatment.dotEyes,
+          headbandColor: st.miraHeadband,
+          tunicColor: st.miraTunic,
+          facing: -1,
+          blink: ((t + 1.1) % 3.7) > 3.52,
+          mouthState: beat.speaking && isMiraSpeaking && Math.cos(t * 14) > -0.05 ? "talk" : beat.progress > 0.65 ? "smile" : "calm",
+          eyebrowMood: grammar.treatment.eyebrowMood,
+          leftTarget: { x: targets.miraHandTarget.x, y: targets.miraHandTarget.y + miraSwing },
+          rightTarget: { x: blocking.miraX + 34 * blocking.miraScale, y: blocking.miraFootY - 90 * blocking.miraScale + Math.sin(t * 2.2) * 7 },
+        });
+      }
+    }
+  }
+
+  // B6 Meme Story: active speaker comic speech starburst marker
+  if (grammar.layoutMode === "comic_split_panels" && beat.speaking) {
+    const bx = isMiraSpeaking ? blocking.miraX - 42 : blocking.kaiX + 42;
+    const by = blocking.kaiFootY - 210;
+    ctx.save();
+    ctx.fillStyle = "#FFFFFF";
+    ctx.strokeStyle = "#171319";
+    ctx.lineWidth = 2.6;
+    roundedRectPath(ctx, bx - 46, by - 18, 92, 34, 14);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#EF4444";
+    ctx.font = `700 14px ${palette.displayFont}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(isMiraSpeaking ? "MIRA!" : "KAI!", bx, by - 1);
+    ctx.restore();
   }
 
   ctx.restore();
 
-  // 4. Story title + cause/effect pill above world stage
-  drawStoryStateBanner(ctx, width, scene.title, beat, palette, st.isDark);
+  // 4. Grammar-specific frame chrome (CRT bezel / Noir letterbox / vignette)
+  drawStyleFramingOverlay(ctx, width, height, beat, effectiveTimeMs, grammar);
 
-  // 5. Subtitle / caption overlaid at the bottom safe zone
+  // 5. Style-specific banner + safe >=5% legibility caption
+  drawStoryStateBanner(ctx, width, scene.title, beat, palette, st.isDark, grammar);
   drawStoryCaption(ctx, id, width, height, palette, caption);
 }

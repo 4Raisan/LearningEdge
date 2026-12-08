@@ -12,6 +12,7 @@ import {
   type DiagramNodeBox,
 } from "../frontend/lib/renderer/motionVisuals";
 import { computeArmElbowBendDir, resolveStoryBeat, twoBoneIK } from "../frontend/lib/renderer/storyStage";
+import { computeGrammarBlocking, createSeededRng, getStyleGrammar, STYLE_GRAMMARS } from "../frontend/lib/renderer/styleGrammar";
 import { computeCaptionLayout, extractCanvasRgbaBuffer, renderSceneAtTime, type NativePixelCanvasLike } from "../frontend/lib/renderer/templates";
 import {
   DEFAULT_VIDEO_THEME_ID,
@@ -1204,5 +1205,130 @@ describe("Shared Konva Scene Layout, Pagination, and Renderer", () => {
     expect(rgba[idx + 1]).toBeLessThan(250);
     expect(rgba[idx + 2]).toBeLessThan(250);
     stage.destroy();
+  });
+
+  it("enforces distinct per-style directing grammars, deterministic RNG, and >= 5% caption legibility", () => {
+    const ids = Object.keys(STYLE_GRAMMARS);
+    expect(ids).toHaveLength(9);
+
+    // 1. Every B1-B9 style has a unique layoutMode and distinct blocking/prop placement
+    const layoutModes = new Set(ids.map((id) => getStyleGrammar(id).layoutMode));
+    expect(layoutModes.size).toBe(9);
+
+    const blockingSignatures = new Set(
+      ids.map((id) => {
+        const b = computeGrammarBlocking(
+          getStyleGrammar(id),
+          [
+            { id: "kai", name: "Kai" },
+            { id: "mira", name: "Mira" },
+          ],
+          "kai",
+          1280,
+          720,
+        );
+        return `${Math.round(b.kaiX)}:${Math.round(b.miraX)}:${Math.round(b.propCenterX)}:${b.kaiScale.toFixed(2)}`;
+      })
+    );
+    expect(blockingSignatures.size).toBe(9);
+
+    // 2. Seeded RNG produces identical streams without Math.random()
+    const r1 = createSeededRng("survival-thriller:test");
+    const r2 = createSeededRng("survival-thriller:test");
+    for (let i = 0; i < 8; i++) {
+      expect(r1()).toBe(r2());
+    }
+
+    // 3. Rendered frames are byte-identical across retries and structurally distinct across styles
+    const scene: SceneSpec = {
+      scene_id: "grammar-check",
+      base_scene_id: "grammar-check",
+      part_index: 1,
+      part_total: 1,
+      title: "Two-Character Message Exchange",
+      template: "concept_reveal",
+      note_point_ids: ["np-1"],
+      source_refs: ["src:1"],
+      narration_sentences: [
+        "Kai passes the signed local revision to Mira across the workspace.",
+        "Mira verifies the signature and confirms every requirement is complete.",
+      ],
+      narration_speakers: ["kai", "mira"],
+      items: [{ id: "it-1", label: "Handoff", detail: "Passes signed revision" }],
+      story: {
+        style_id: "minimal-line",
+        setting: "agora",
+        cast: [
+          { id: "kai", name: "Kai", role: "builder", pose: "present" },
+          { id: "mira", name: "Mira", role: "reviewer", pose: "inspect" },
+        ],
+        beats: [
+          {
+            cue_index: 0,
+            setting: "agora",
+            action: "hand_off",
+            prop: "review_scroll",
+            cause: "Kai hands message",
+            effect: "Mira checks notes",
+            camera: "medium",
+            speaker: "kai",
+          },
+          {
+            cue_index: 1,
+            setting: "agora",
+            action: "review_and_merge",
+            prop: "review_scroll",
+            cause: "Mira verifies",
+            effect: "Revision accepted",
+            camera: "closeup",
+            speaker: "mira",
+          },
+        ],
+      },
+    };
+    const cues: SentenceCue[] = scene.narration_sentences.map((text, sentence_index) => ({
+      sentence_index,
+      text,
+      start_ms: sentence_index * 2500,
+      end_ms: (sentence_index + 1) * 2500,
+      speaker: sentence_index === 0 ? "kai" : "mira",
+    }));
+
+    const renderTheme = (themeId: string) => {
+      const stg = new Konva.Stage({ width: 1280, height: 720 });
+      const layer = new Konva.Layer({ id: "scene-layer", listening: false });
+      stg.add(layer);
+      renderSceneAtTime(stg, scene, 1500, cues, {
+        showCaptions: true,
+        theme: themeId,
+        sceneIndex: 0,
+        sceneTotal: 1,
+        sceneDurationMs: 5000,
+      });
+      const buf = extractCanvasRgbaBuffer(
+        layer.getNativeCanvasElement() as unknown as NativePixelCanvasLike,
+        1280,
+        720,
+      );
+      stg.destroy();
+      return Buffer.from(buf);
+    };
+
+    const minimalA = renderTheme("minimal-line");
+    const minimalB = renderTheme("minimal-line");
+    expect(minimalA.equals(minimalB)).toBe(true);
+
+    const thriller = renderTheme("survival-thriller");
+    const meme = renderTheme("meme-story");
+    const myth = renderTheme("greek-myth");
+    expect(minimalA.equals(thriller)).toBe(false);
+    expect(thriller.equals(meme)).toBe(false);
+    expect(meme.equals(myth)).toBe(false);
+
+    // 4. >= 5% frame-height caption legibility floor across themes at 720p (>= 36px)
+    for (const id of ids) {
+      const cap = computeCaptionLayout("Testing caption floor.", 1280, 720, resolvePalette(id));
+      expect(cap.fontSize).toBeGreaterThanOrEqual(Math.round(720 * 0.05));
+    }
   });
 });
