@@ -76,14 +76,13 @@ describe("DOM Integration: ThemePicker Persistence & Knowledge Graph Deselect", 
       const listbox = page.locator('[role="listbox"]');
       const listboxText = await listbox.innerText();
       expect(listboxText.toLowerCase()).toContain("learningedge · built-in explainer themes (7)");
-      expect(listboxText.toLowerCase()).toContain("stickman video director · kaomei (mit · b1–b9 code engine)");
-      expect(listboxText).toContain("Greek Mythology");
+      expect(listboxText.toLowerCase()).not.toContain("b1–b9 code engine");
       expect(await page.locator('[role="listbox"] img').count()).toBe(0);
 
       const options = page.locator('[role="listbox"] [role="option"]');
-      expect(await options.count()).toBe(16);
+      expect(await options.count()).toBe(7);
 
-      // Register a theme at runtime and verify ThemePicker renders it reactively
+      // Register a theme at runtime and verify ThemePicker renders it reactively in Educator mode
       const themeModUrl = "/frontend/lib/renderer/theme.ts";
       await page.evaluate(async (url: string) => {
         const mod = await new Function("u", "return import(u)")(url);
@@ -99,7 +98,7 @@ describe("DOM Integration: ThemePicker Persistence & Knowledge Graph Deselect", 
         );
       }, themeModUrl);
 
-      expect(await options.count()).toBe(17);
+      expect(await options.count()).toBe(8);
       const runtimeOpt = page.locator('[role="option"]', { hasText: "Runtime Lab" });
       await runtimeOpt.click();
 
@@ -118,6 +117,35 @@ describe("DOM Integration: ThemePicker Persistence & Knowledge Graph Deselect", 
 
       await page.reload({ waitUntil: "networkidle" });
       await trigger.waitFor({ state: "visible" });
+      expect(await trigger.innerText()).toContain("Blueprint");
+
+      // Switch to Creator mode: scopes picker to kaomei B1-B9 + A1-A9 with distinct SVG thumbnails & per-character voice selectors
+      await page.getByRole("button", { name: "Creator" }).click();
+      expect(await trigger.innerText()).toContain("Whiteboard");
+      await page.getByLabel("Kai voice").waitFor({ state: "visible" });
+      await page.getByLabel("Mira voice").waitFor({ state: "visible" });
+
+      await trigger.click();
+      const creatorText = await listbox.innerText();
+      expect(creatorText.toLowerCase()).toContain("stickman video director · kaomei (mit · b1–b9 code engine)");
+      expect(creatorText.toLowerCase()).toContain("stickman video director · kaomei (mit · a1–a9 external ai prompt export)");
+      expect(creatorText).toContain("Greek Mythology");
+      expect(creatorText).toContain("Studio Ghibli");
+      expect(await options.count()).toBe(18);
+      expect(await page.locator('[role="listbox"] img').count()).toBe(0);
+
+      // Verify inline SVG thumbnails across B1..B9 are not identical shapes
+      const svgMarkups = await page
+        .locator('[role="listbox"] [role="option"] svg')
+        .evaluateAll((els: Element[]) => els.slice(0, 9).map((el) => el.innerHTML));
+      expect(new Set(svgMarkups).size).toBe(9);
+
+      // Selecting Mode A8 opens the external AI prompt export drawer without corrupting local theme
+      await page.locator('[role="option"]', { hasText: "Studio Ghibli" }).click();
+      await page.getByRole("region", { name: "Mode A External AI Prompt Export" }).waitFor({ state: "visible" });
+
+      // Switch back to Educator mode cleanly before persistence checks
+      await page.getByRole("button", { name: "Educator" }).click();
       expect(await trigger.innerText()).toContain("Blueprint");
 
       const persistedBlueprint = await page.evaluate(() =>

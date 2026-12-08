@@ -1492,7 +1492,7 @@ function buildThemeOption(
   };
 }
 
-export function getVideoThemeOptions(): VideoThemeOption[] {
+export function getVideoThemeOptions(modeFilter?: "educator" | "creator" | "all"): VideoThemeOption[] {
   const options: VideoThemeOption[] = [];
   const seen = new Set<string>();
   for (const id of OPTION_ORDER) {
@@ -1506,6 +1506,12 @@ export function getVideoThemeOptions(): VideoThemeOption[] {
   for (const [id, reg] of REGISTERED_THEMES.entries()) {
     if (seen.has(id)) continue;
     options.push(buildThemeOption(id, reg.tokens, reg.label, reg.tagline));
+  }
+  if (modeFilter === "educator") {
+    return options.filter((o) => o.category !== "story");
+  }
+  if (modeFilter === "creator") {
+    return options.filter((o) => o.category === "story");
   }
   return options;
 }

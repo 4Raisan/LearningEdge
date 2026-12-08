@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import Divider from "../lib/components/Divider.svelte";
   import ModelPicker from "../lib/components/ModelPicker.svelte";
   import ThemePicker from "../lib/components/ThemePicker.svelte";
+  import { buildModeAStoryboardPackage, MODE_A_STYLES } from "../lib/renderer/modeAExport";
   import {savedSize,saveSize} from "../lib/layout";
   let collapsed=$state(localStorage.getItem("recents-collapsed")==="true"), recentWidth=$state(savedSize("recents",.14,.1,.25)), portalWidth=$state(savedSize("portal",.38,.25,.48));
   $effect(()=>{saveSize("recents",recentWidth);saveSize("portal",portalWidth);localStorage.setItem("recents-collapsed",String(collapsed))});
@@ -16,6 +18,64 @@
   let videoTheme=$state<string>(
     savedVideoTheme ? normalizeVideoThemeId(savedVideoTheme) : defaultThemeForMode(appMode)
   );
+  let educatorVoice = $state<string>(settings.educatorVoice ?? "en-US-AvaMultilingualNeural");
+  let kaiVoice = $state<string>(settings.creatorVoices?.kai ?? "en-US-AndrewMultilingualNeural");
+  let miraVoice = $state<string>(settings.creatorVoices?.mira ?? "en-US-AvaMultilingualNeural");
+  let narratorVoice = $state<string>(settings.creatorVoices?.narrator ?? "en-US-BrianMultilingualNeural");
+
+  const BASELINE_EDGE_VOICES: VoiceCatalogEntry[] = [
+    { id: "en-US-AvaMultilingualNeural", label: "AvaMultilingual (Female, en-US)", provider: "edge_tts", gender: "Female", locale: "en-US" },
+    { id: "en-US-AndrewMultilingualNeural", label: "AndrewMultilingual (Male, en-US)", provider: "edge_tts", gender: "Male", locale: "en-US" },
+    { id: "en-US-BrianMultilingualNeural", label: "BrianMultilingual (Male, en-US)", provider: "edge_tts", gender: "Male", locale: "en-US" },
+    { id: "en-US-EmmaMultilingualNeural", label: "EmmaMultilingual (Female, en-US)", provider: "edge_tts", gender: "Female", locale: "en-US" },
+  ];
+  const BASELINE_SAPI_VOICES: VoiceCatalogEntry[] = [
+    { id: "Microsoft David Desktop", label: "Microsoft David Desktop (Male, en-US)", provider: "windows_sapi", gender: "Male", locale: "en-US" },
+    { id: "Microsoft Zira Desktop", label: "Microsoft Zira Desktop (Female, en-US)", provider: "windows_sapi", gender: "Female", locale: "en-US" },
+    { id: "Microsoft Mark", label: "Microsoft Mark (Male, en-US)", provider: "windows_sapi", gender: "Male", locale: "en-US" },
+  ];
+  let voiceCatalog = $state<VoiceCatalog>({
+    edge: BASELINE_EDGE_VOICES,
+    windows_sapi: BASELINE_SAPI_VOICES,
+  });
+
+  onMount(async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      const loaded = await invokeTauri<VoiceCatalog>("get_voice_catalog");
+      if (loaded.edge.length > 0 || loaded.windows_sapi.length > 0) {
+        voiceCatalog = {
+          edge: loaded.edge.length > 0 ? loaded.edge : BASELINE_EDGE_VOICES,
+          windows_sapi: loaded.windows_sapi.length > 0 ? loaded.windows_sapi : BASELINE_SAPI_VOICES,
+        };
+      }
+    } catch {
+      // Keep baseline real installed voices when catalog query is unavailable
+    }
+  });
+
+  let modeAOpen = $state(false);
+  let modeAStyleId = $state<string>(MODE_A_STYLES[0].id);
+  let modeACopied = $state<"" | "md" | "json">("");
+  let modeAPackage = $derived(
+    buildModeAStoryboardPackage(
+      modeAStyleId,
+      lectureText.trim().split("\n")[0]?.slice(0, 64) || "Concept Story",
+      [],
+      portrait ? "9:16" : "16:9"
+    )
+  );
+  function openModeAExport(id: string) {
+    modeAStyleId = id;
+    modeAOpen = true;
+  }
+  async function copyModeAPrompts(kind: "md" | "json") {
+    const payload = kind === "md" ? modeAPackage.markdown : JSON.stringify(modeAPackage, null, 2);
+    await navigator.clipboard?.writeText(payload).catch(() => {});
+    modeACopied = kind;
+    setTimeout(() => (modeACopied = ""), 1500);
+  }
+
   function switchAppMode(next: AppMode) {
     if (next === appMode) return;
     if (appMode === "educator") {
@@ -43,8 +103,25 @@
     if (settings.mode !== appMode) {
       settings.mode = appMode;
     }
+    if (settings.educatorVoice !== educatorVoice) {
+      settings.educatorVoice = educatorVoice;
+    }
+    settings.creatorVoices = {
+      mode: "mixed",
+      kai: kaiVoice,
+      mira: miraVoice,
+      narrator: narratorVoice,
+    };
   });
-  import { invokeTauri, isTauriRuntime, resolveVideoUrl, type PipelineLogEntry, type RunArtifactsBundle } from "../lib/tauriApi";
+  import {
+    invokeTauri,
+    isTauriRuntime,
+    resolveVideoUrl,
+    type PipelineLogEntry,
+    type RunArtifactsBundle,
+    type VoiceCatalog,
+    type VoiceCatalogEntry,
+  } from "../lib/tauriApi";
   interface LectureItem {
     id: string;
     runId?: string;
@@ -190,7 +267,24 @@
   async function trackVideo(id: string, content: string) {
     try {
       if (!isTauriRuntime()) throw new Error("Open LearningEdge desktop to generate a video.");
-      const { run_id } = await invokeTauri<{ run_id: string }>("run_lecture_text", { lectureText: content, settings: { app_mode: appMode, notes:settings.notes, video:settings.video, depth, auto_graph:autoGraph, sfx_enabled:sfxEnabled, portrait, video_theme:videoTheme } });
+      const { run_id } = await invokeTauri<{ run_id: string }>("run_lecture_text", {
+        lectureText: content,
+        settings: {
+          app_mode: appMode,
+          notes: settings.notes,
+          video: settings.video,
+          depth,
+          auto_graph: autoGraph,
+          sfx_enabled: sfxEnabled,
+          portrait,
+          video_theme: videoTheme,
+          voice: appMode === "creator" ? "mixed" : educatorVoice,
+          character_voices:
+            appMode === "creator"
+              ? { kai: kaiVoice, mira: miraVoice, narrator: narratorVoice }
+              : undefined,
+        },
+      });
       updateItem(id, { runId: run_id });
       await pollRun(id, run_id);
     } catch (error) {
@@ -544,7 +638,99 @@
             {appMode === "creator" ? "Story stage · Character dialogue" : "Structured explainer · Slides & diagrams"}
           </span>
         </div>
-        <div class="render-options"><label>Ratio <select bind:value={portrait}><option value={false}>16:9</option><option value={true}>9:16</option></select></label><ThemePicker bind:value={videoTheme}/><label class="depth">Note depth <select bind:value={depth}><option value="brief">Brief</option><option value="standard">Standard</option><option value="deep">Deep</option></select></label></div>
+        <div class="render-options">
+          <label>Ratio <select bind:value={portrait}><option value={false}>16:9</option><option value={true}>9:16</option></select></label>
+          <ThemePicker bind:value={videoTheme} mode={appMode} onSelectModeA={openModeAExport} />
+          <label class="depth">Note depth <select bind:value={depth}><option value="brief">Brief</option><option value="standard">Standard</option><option value="deep">Deep</option></select></label>
+        </div>
+        <div class="voice-options">
+          {#if appMode === "educator"}
+            <label>
+              Voice
+              <select class="voice-select" bind:value={educatorVoice} aria-label="Educator narration voice">
+                <optgroup label="Edge Neural TTS">
+                  {#each voiceCatalog.edge.slice(0, 40) as v (v.id)}
+                    <option value={v.id}>{v.label}</option>
+                  {/each}
+                </optgroup>
+                <optgroup label="Windows SAPI (Offline)">
+                  {#each voiceCatalog.windows_sapi as v (v.id)}
+                    <option value={v.id}>{v.label}</option>
+                  {/each}
+                </optgroup>
+              </select>
+            </label>
+          {:else}
+            <label>
+              Kai voice
+              <select class="voice-select" bind:value={kaiVoice} aria-label="Kai voice">
+                <optgroup label="Edge Neural TTS">
+                  {#each voiceCatalog.edge.slice(0, 40) as v (v.id)}
+                    <option value={v.id}>{v.label}</option>
+                  {/each}
+                </optgroup>
+                <optgroup label="Windows SAPI (Offline)">
+                  {#each voiceCatalog.windows_sapi as v (v.id)}
+                    <option value={v.id}>{v.label}</option>
+                  {/each}
+                </optgroup>
+              </select>
+            </label>
+            <label>
+              Mira voice
+              <select class="voice-select" bind:value={miraVoice} aria-label="Mira voice">
+                <optgroup label="Edge Neural TTS">
+                  {#each voiceCatalog.edge.slice(0, 40) as v (v.id)}
+                    <option value={v.id}>{v.label}</option>
+                  {/each}
+                </optgroup>
+                <optgroup label="Windows SAPI (Offline)">
+                  {#each voiceCatalog.windows_sapi as v (v.id)}
+                    <option value={v.id}>{v.label}</option>
+                  {/each}
+                </optgroup>
+              </select>
+            </label>
+            <label>
+              Narrator voice
+              <select class="voice-select" bind:value={narratorVoice} aria-label="Narrator voice">
+                <optgroup label="Edge Neural TTS">
+                  {#each voiceCatalog.edge.slice(0, 40) as v (v.id)}
+                    <option value={v.id}>{v.label}</option>
+                  {/each}
+                </optgroup>
+                <optgroup label="Windows SAPI (Offline)">
+                  {#each voiceCatalog.windows_sapi as v (v.id)}
+                    <option value={v.id}>{v.label}</option>
+                  {/each}
+                </optgroup>
+              </select>
+            </label>
+            <button type="button" class="mode-a-btn" onclick={() => (modeAOpen = !modeAOpen)}>
+              {modeAOpen ? "Hide AI Prompts" : "AI Prompts (A1–A9)"}
+            </button>
+          {/if}
+        </div>
+        {#if appMode === "creator" && modeAOpen}
+          <div class="mode-a-drawer" role="region" aria-label="Mode A External AI Prompt Export">
+            <div class="mode-a-head">
+              <strong>Mode A External AI Video Prompt Export ({modeAPackage.repo_style_id})</strong>
+              <select bind:value={modeAStyleId} aria-label="Mode A preset">
+                {#each MODE_A_STYLES as ma (ma.id)}
+                  <option value={ma.id}>{ma.repoStyleId} · {ma.label}</option>
+                {/each}
+              </select>
+              <button type="button" class="mode-a-copy" onclick={() => copyModeAPrompts("md")}>
+                {modeACopied === "md" ? "Copied MD" : "Copy Markdown"}
+              </button>
+              <button type="button" class="mode-a-copy" onclick={() => copyModeAPrompts("json")}>
+                {modeACopied === "json" ? "Copied JSON" : "Copy JSON"}
+              </button>
+              <button type="button" class="mode-a-copy" onclick={() => (modeAOpen = false)}>Close</button>
+            </div>
+            <pre class="mode-a-preview">{modeAPackage.markdown}</pre>
+          </div>
+        {/if}
         <div class="input-actions">
           <ModelPicker label="Lecture video" bind:choice={settings.video}/>
           <button
@@ -1437,6 +1623,13 @@
   .mode-btn{padding:4px 12px;font-size:12px;font-weight:600;border:0;background:transparent;color:#cbd5e1;cursor:pointer}
   .mode-btn.active{background:#f8fafc;color:#0f172a}
   .mode-hint{font-size:11.5px;color:var(--muted,#94a3b8)}
+  .voice-options{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin:2px 0 8px;font-size:12.5px}
+  .voice-options label{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+  .voice-select{max-width:190px;font-size:12px}
+  .mode-a-btn,.mode-a-copy{padding:3px 9px;border-radius:6px;border:1px solid #334155;background:#111827;color:#f8fafc;font-size:11.5px;cursor:pointer}
+  .mode-a-drawer{margin:4px 0 8px;padding:10px;border:1px solid #334155;border-radius:8px;background:#0b1120;color:#e2e8f0}
+  .mode-a-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;font-size:12px}
+  .mode-a-preview{max-height:140px;overflow:auto;margin:0;padding:8px;border-radius:6px;background:#020617;font-size:11px;white-space:pre-wrap}
   .render-options,.input-actions{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap}.render-options{margin:4px 0 9px;font-size:13px}.render-options label,.input-actions label{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;max-width:100%}.render-options select{max-width:100%}
   .sidebar-header{gap:4px;flex-wrap:wrap}.fold{padding:2px 8px}.collapsed .sidebar :is(.title-with-count,.icon-btn,.history-content){display:none}.collapsed .sidebar-header{padding:8px 4px}.coverage-card{grid-column:1/-1;order:5;display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:0;padding:8px 12px;font-size:13px}.coverage-card progress{flex:1;min-width:60px}.coverage-card ul{max-height:60px;overflow:auto}
 

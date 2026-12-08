@@ -39,6 +39,27 @@ export interface PresetConfig {
   height: number;
 }
 
+export interface VoiceCatalogEntry {
+  id: string;
+  label: string;
+  provider: "edge_tts" | "windows_sapi" | string;
+  gender: string;
+  locale: string;
+}
+
+export interface VoiceCatalog {
+  edge: VoiceCatalogEntry[];
+  windows_sapi: VoiceCatalogEntry[];
+}
+
+export interface ExternalEnginesStatus {
+  manim_available: boolean;
+  manim_path?: string | null;
+  edge_tts_available: boolean;
+  ffmpeg_available: boolean;
+  sapi_voice_count: number;
+}
+
 export interface PipelineRunRecord {
   id: string;
   lecture_id: string;
