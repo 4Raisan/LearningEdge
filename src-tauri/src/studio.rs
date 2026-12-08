@@ -70,6 +70,8 @@ pub struct LectureSettings {
     pub auto_graph: bool,
     #[serde(default = "default_voice")]
     pub voice: String,
+    #[serde(default)]
+    pub character_voices: std::collections::HashMap<String, String>,
     #[serde(default = "default_true")]
     pub sfx_enabled: bool,
     pub notes: Choice,

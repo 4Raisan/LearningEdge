@@ -121,6 +121,8 @@ impl NarrationProvider for ModelAudio {
                 text: text.clone(),
                 start_ms: elapsed,
                 end_ms,
+                speaker: None,
+                voice: None,
             });
             elapsed = end_ms;
         }

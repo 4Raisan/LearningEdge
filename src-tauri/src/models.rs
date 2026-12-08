@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -16,6 +17,34 @@ pub struct SentenceCue {
     pub text: String,
     pub start_ms: u64,
     pub end_ms: u64,
+    #[serde(default)]
+    pub speaker: Option<String>,
+    #[serde(default)]
+    pub voice: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VoiceCatalogEntry {
+    pub id: String,
+    pub label: String,
+    pub provider: String,
+    pub gender: String,
+    pub locale: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct VoiceCatalog {
+    pub edge: Vec<VoiceCatalogEntry>,
+    pub windows_sapi: Vec<VoiceCatalogEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DialogueLine {
+    pub sentence_index: usize,
+    pub text: String,
+    #[serde(default)]
+    pub speaker: Option<String>,
+    pub voice: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -146,6 +175,8 @@ pub struct StoryActor {
     pub x_slot: Option<f64>,
     #[serde(default)]
     pub facing: Option<i8>,
+    #[serde(default)]
+    pub voice: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -168,6 +199,8 @@ pub struct StoryBeat {
     pub actors: Vec<StoryActor>,
     #[serde(default)]
     pub plate_image_path: Option<String>,
+    #[serde(default)]
+    pub speaker: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -198,6 +231,8 @@ pub struct SceneSpec {
     pub note_point_ids: Vec<String>,
     pub source_refs: Vec<String>,
     pub narration_sentences: Vec<String>,
+    #[serde(default)]
+    pub narration_speakers: Vec<Option<String>>,
     pub items: Vec<SceneItem>,
     #[serde(default)]
     pub visual: Option<SceneVisual>,
@@ -510,6 +545,8 @@ pub struct PresetConfig {
     pub narration_provider: NarrationProviderKind,
     pub narration_voice: String,
     #[serde(default)]
+    pub character_voices: HashMap<String, String>,
+    #[serde(default)]
     pub narration_rate: i32,
     #[serde(default = "default_true")]
     pub sfx_enabled: bool,
@@ -557,6 +594,7 @@ impl Default for PresetConfig {
             dreaming_stage: local_stage,
             narration_provider: NarrationProviderKind::Auto,
             narration_voice: "en-US-AvaMultilingualNeural".to_string(),
+            character_voices: HashMap::new(),
             narration_rate: -4,
             sfx_enabled: true,
             fps: 30,
@@ -568,6 +606,13 @@ impl Default for PresetConfig {
 
 impl PresetConfig {
     pub fn creator_default() -> Self {
+        let mut character_voices = HashMap::new();
+        character_voices.insert("kai".to_string(), "en-US-AndrewMultilingualNeural".to_string());
+        character_voices.insert("mira".to_string(), "en-US-AvaMultilingualNeural".to_string());
+        character_voices.insert(
+            "narrator".to_string(),
+            "en-US-BrianMultilingualNeural".to_string(),
+        );
         Self {
             app_mode: AppMode::Creator,
             id: "preset-creator-default".to_string(),
@@ -575,6 +620,7 @@ impl PresetConfig {
             video_theme: "whiteboard".to_string(),
             structure_preference: "Character Dialogue + Visual Action + Cause and Effect".to_string(),
             narration_voice: "mixed".to_string(),
+            character_voices,
             ..Self::default()
         }
     }

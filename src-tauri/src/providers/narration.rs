@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::process::Command;
 
-use crate::models::{SceneAudioResult, SentenceCue};
+use crate::models::{DialogueLine, SceneAudioResult, SentenceCue, VoiceCatalogEntry};
 use crate::sidecars;
 
 #[async_trait]
@@ -29,6 +29,28 @@ pub trait NarrationProvider: Send + Sync {
     ) -> Result<SceneAudioResult> {
         self.synthesize_scene(scene_id, sentences, out_wav_path, voice, rate)
             .await
+    }
+
+    async fn synthesize_dialogue_lines(
+        &self,
+        scene_id: &str,
+        lines: &[DialogueLine],
+        out_wav_path: &Path,
+        rate: i32,
+    ) -> Result<SceneAudioResult> {
+        let sentences: Vec<String> = lines.iter().map(|l| l.text.clone()).collect();
+        let fallback_voice = lines
+            .first()
+            .map(|l| l.voice.as_str())
+            .unwrap_or("en-US-AvaMultilingualNeural");
+        let mut res = self
+            .synthesize_scene(scene_id, &sentences, out_wav_path, fallback_voice, rate)
+            .await?;
+        for (cue, line) in res.cues.iter_mut().zip(lines.iter()) {
+            cue.speaker = line.speaker.clone();
+            cue.voice = Some(line.voice.clone());
+        }
+        Ok(res)
     }
 }
 
@@ -230,14 +252,27 @@ pub fn concat_wav_files(wav_paths: &[std::path::PathBuf], out_path: &Path) -> Re
     Ok(parse_wav_metadata(&out)?.duration_ms)
 }
 
-pub fn list_windows_voices() -> Result<Vec<String>> {
+#[derive(Debug, Deserialize)]
+struct RawSapiVoiceInfo {
+    name: String,
+    gender: String,
+    locale: String,
+}
+
+pub fn list_windows_voice_entries() -> Result<Vec<VoiceCatalogEntry>> {
     let ps = sidecars::find_powershell_exe()?;
     let script = r#"
 Add-Type -AssemblyName System.Speech
 $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
-$names = @($s.GetInstalledVoices() | ForEach-Object { $_.VoiceInfo.Name })
+$items = @($s.GetInstalledVoices() | ForEach-Object {
+  [PSCustomObject]@{
+    name = $_.VoiceInfo.Name
+    gender = [string]$_.VoiceInfo.Gender
+    locale = $_.VoiceInfo.Culture.Name
+  }
+})
 $s.Dispose()
-$names | ConvertTo-Json -Compress
+$items | ConvertTo-Json -Compress
 "#;
     let encoded = encode_utf16_base64(script);
     let out = Command::new(ps)
@@ -255,12 +290,28 @@ $names | ConvertTo-Json -Compress
     if raw.is_empty() {
         return Ok(Vec::new());
     }
-    if raw.starts_with('[') {
-        Ok(serde_json::from_str(&raw)?)
+    let parsed: Vec<RawSapiVoiceInfo> = if raw.starts_with('[') {
+        serde_json::from_str(&raw)?
     } else {
-        let single: String = serde_json::from_str(&raw)?;
-        Ok(vec![single])
-    }
+        vec![serde_json::from_str(&raw)?]
+    };
+    Ok(parsed
+        .into_iter()
+        .map(|v| VoiceCatalogEntry {
+            label: format!("{} ({}, {})", v.name, v.gender, v.locale),
+            id: v.name,
+            provider: "windows_sapi".to_string(),
+            gender: v.gender,
+            locale: v.locale,
+        })
+        .collect())
+}
+
+pub fn list_windows_voices() -> Result<Vec<String>> {
+    Ok(list_windows_voice_entries()?
+        .into_iter()
+        .map(|entry| entry.id)
+        .collect())
 }
 
 pub struct WindowsSapiProvider;
@@ -394,6 +445,12 @@ $synth.Dispose()
                 text: sentence_text.clone(),
                 start_ms,
                 end_ms,
+                speaker: None,
+                voice: if voice.trim().is_empty() {
+                    None
+                } else {
+                    Some(voice.trim().to_string())
+                },
             });
         }
 
@@ -404,5 +461,152 @@ $synth.Dispose()
             cues,
             cached: false,
         })
+    }
+
+    async fn synthesize_dialogue_lines(
+        &self,
+        scene_id: &str,
+        lines: &[DialogueLine],
+        out_wav_path: &Path,
+        rate: i32,
+    ) -> Result<SceneAudioResult> {
+        if lines.is_empty() {
+            return self
+                .synthesize_scene(scene_id, &[], out_wav_path, "", rate)
+                .await;
+        }
+        let first_voice = lines[0].voice.as_str();
+        let all_same_voice = lines.iter().all(|l| l.voice == first_voice);
+        if all_same_voice {
+            let texts: Vec<String> = lines.iter().map(|l| l.text.clone()).collect();
+            let mut result = self
+                .synthesize_scene(scene_id, &texts, out_wav_path, first_voice, rate)
+                .await?;
+            for (cue, line) in result.cues.iter_mut().zip(lines.iter()) {
+                cue.speaker = line.speaker.clone();
+                cue.voice = Some(line.voice.clone());
+            }
+            return Ok(result);
+        }
+
+        if let Some(parent) = out_wav_path.parent() {
+            tokio::fs::create_dir_all(parent).await?;
+        }
+        let temp = tempfile::tempdir_in(
+            out_wav_path
+                .parent()
+                .context("Missing output parent directory for SAPI multi-voice synthesis")?,
+        )?;
+        let mut parts = Vec::with_capacity(lines.len());
+        let mut cues = Vec::with_capacity(lines.len());
+        let mut cursor_ms = 0u64;
+
+        for (idx, line) in lines.iter().enumerate() {
+            let part_wav = temp.path().join(format!("sapi_line_{idx}.wav"));
+            let line_res = self
+                .synthesize_scene(
+                    scene_id,
+                    std::slice::from_ref(&line.text),
+                    &part_wav,
+                    &line.voice,
+                    rate,
+                )
+                .await?;
+            let speech_ms = line_res.duration_ms.max(250);
+            let padded_ms = if idx + 1 < lines.len() {
+                pad_wav_to_duration(&part_wav, speech_ms + 180)?
+            } else {
+                speech_ms
+            };
+            cues.push(SentenceCue {
+                sentence_index: line.sentence_index,
+                text: line.text.clone(),
+                start_ms: cursor_ms,
+                end_ms: cursor_ms + speech_ms,
+                speaker: line.speaker.clone(),
+                voice: Some(line.voice.clone()),
+            });
+            cursor_ms += padded_ms;
+            parts.push(part_wav);
+        }
+
+        let total_ms = concat_wav_files(&parts, out_wav_path)?;
+        if let Some(last) = cues.last_mut() {
+            last.end_ms = total_ms.max(last.end_ms);
+        }
+        Ok(SceneAudioResult {
+            scene_id: scene_id.to_string(),
+            wav_path: out_wav_path.to_string_lossy().to_string(),
+            duration_ms: total_ms.max(250),
+            cues,
+            cached: false,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_windows_voice_entries_enumerates_installed_voices() {
+        let entries = list_windows_voice_entries().expect("Windows SAPI voice enumeration should succeed");
+        assert!(
+            !entries.is_empty(),
+            "Expected at least one installed Windows SAPI voice"
+        );
+        for e in &entries {
+            assert_eq!(e.provider, "windows_sapi");
+            assert!(!e.id.trim().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn windows_sapi_synthesizes_two_distinct_character_voices_with_aligned_cues() {
+        let entries = list_windows_voice_entries().unwrap();
+        let male = entries
+            .iter()
+            .find(|v| v.gender.eq_ignore_ascii_case("Male"))
+            .or_else(|| entries.first())
+            .expect("at least one voice");
+        let female = entries
+            .iter()
+            .find(|v| v.gender.eq_ignore_ascii_case("Female") && v.id != male.id)
+            .or_else(|| entries.iter().find(|v| v.id != male.id))
+            .unwrap_or(male);
+
+        let dir = tempfile::tempdir().unwrap();
+        let out_wav = dir.path().join("dialogue.wav");
+        let lines = vec![
+            DialogueLine {
+                sentence_index: 0,
+                text: "Here is the local revision.".to_string(),
+                speaker: Some("kai".to_string()),
+                voice: male.id.clone(),
+            },
+            DialogueLine {
+                sentence_index: 1,
+                text: "I verified the changes.".to_string(),
+                speaker: Some("mira".to_string()),
+                voice: female.id.clone(),
+            },
+        ];
+
+        let res = WindowsSapiProvider
+            .synthesize_dialogue_lines("sc-sapi-mix", &lines, &out_wav, -2)
+            .await
+            .expect("SAPI multi-voice dialogue synthesis should succeed");
+        assert!(out_wav.is_file());
+        let wav_bytes = std::fs::read(&out_wav).unwrap();
+        let meta = parse_wav_metadata(&wav_bytes).unwrap();
+        assert!(meta.duration_ms > 500);
+        assert_eq!(res.cues.len(), 2);
+        assert_eq!(res.cues[0].speaker.as_deref(), Some("kai"));
+        assert_eq!(res.cues[1].speaker.as_deref(), Some("mira"));
+        assert_eq!(res.cues[0].voice.as_deref(), Some(male.id.as_str()));
+        assert_eq!(res.cues[1].voice.as_deref(), Some(female.id.as_str()));
+        assert!(res.cues[0].start_ms < res.cues[0].end_ms);
+        assert!(res.cues[0].end_ms < res.cues[1].start_ms);
+        assert!(res.cues[1].start_ms < res.cues[1].end_ms);
     }
 }

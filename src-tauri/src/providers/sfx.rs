@@ -230,12 +230,16 @@ mod tests {
                 text: "First sentence.".into(),
                 start_ms: 150,
                 end_ms: 900,
+                speaker: None,
+                voice: None,
             },
             SentenceCue {
                 sentence_index: 1,
                 text: "Second sentence.".into(),
                 start_ms: 1000,
                 end_ms: 1800,
+                speaker: None,
+                voice: None,
             },
         ];
 

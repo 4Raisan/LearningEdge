@@ -489,6 +489,10 @@ impl TextStageProvider for LocalDeterministicProvider {
                 (None, None)
             };
             let story = build_deterministic_story_meta(pt, &sentences, &normalized_theme, idx);
+            let narration_speakers = story
+                .as_ref()
+                .map(|s| s.beats.iter().map(|b| b.speaker.clone()).collect())
+                .unwrap_or_default();
             scenes.push(SceneSpec {
                 scene_id: scene_id.clone(),
                 base_scene_id: scene_id,
@@ -500,6 +504,7 @@ impl TextStageProvider for LocalDeterministicProvider {
                 note_point_ids: vec![pt.id.clone()],
                 source_refs: pt.source_refs.clone(),
                 narration_sentences: sentences,
+                narration_speakers,
                 items,
                 visual,
                 visual_layout,
@@ -1095,6 +1100,7 @@ fn build_deterministic_story_meta(
             pose: "work".to_string(),
             x_slot: Some(0.32),
             facing: Some(1),
+            voice: None,
         },
         StoryActor {
             id: "mira".to_string(),
@@ -1103,6 +1109,7 @@ fn build_deterministic_story_meta(
             pose: "inspect".to_string(),
             x_slot: Some(0.68),
             facing: Some(-1),
+            voice: None,
         },
     ];
     let fallback = vec![pt.definition.clone()];
@@ -1113,6 +1120,17 @@ fn build_deterministic_story_meta(
         .map(|(b_idx, sentence)| {
             let (setting, action, prop, cause, effect, camera) =
                 infer_story_beat_spec(sentence, b_idx + scene_idx, beat_sources.len(), &style_id);
+            let speaker_id = match action {
+                "save_local_revision" | "branch_experiment" | "push_to_cloud" => "kai",
+                "review_and_merge" => "mira",
+                _ => {
+                    if b_idx % 2 == 0 {
+                        "kai"
+                    } else {
+                        "mira"
+                    }
+                }
+            };
             let actors = match action {
                 "save_local_revision" | "branch_experiment" => vec![StoryActor {
                     id: "kai".to_string(),
@@ -1121,6 +1139,7 @@ fn build_deterministic_story_meta(
                     pose: "work".to_string(),
                     x_slot: Some(0.28),
                     facing: Some(1),
+                    voice: None,
                 }],
                 "push_to_cloud" => vec![
                     StoryActor {
@@ -1130,6 +1149,7 @@ fn build_deterministic_story_meta(
                         pose: "reach".to_string(),
                         x_slot: Some(0.24),
                         facing: Some(1),
+                        voice: None,
                     },
                     StoryActor {
                         id: "mira".to_string(),
@@ -1138,6 +1158,7 @@ fn build_deterministic_story_meta(
                         pose: "cheer".to_string(),
                         x_slot: Some(0.76),
                         facing: Some(-1),
+                        voice: None,
                     },
                 ],
                 _ => vec![
@@ -1148,6 +1169,7 @@ fn build_deterministic_story_meta(
                         pose: "present".to_string(),
                         x_slot: Some(0.25),
                         facing: Some(1),
+                        voice: None,
                     },
                     StoryActor {
                         id: "mira".to_string(),
@@ -1156,6 +1178,7 @@ fn build_deterministic_story_meta(
                         pose: if action == "review_and_merge" { "point".to_string() } else { "think".to_string() },
                         x_slot: Some(0.75),
                         facing: Some(-1),
+                        voice: None,
                     },
                 ],
             };
@@ -1169,6 +1192,7 @@ fn build_deterministic_story_meta(
                 camera: camera.to_string(),
                 actors,
                 plate_image_path: None,
+                speaker: Some(speaker_id.to_string()),
             }
         })
         .collect();
@@ -1210,7 +1234,7 @@ STORY RULES (MANDATORY):\n\
 5. Allowed `action`: \"save_local_revision\" | \"branch_experiment\" | \"push_to_cloud\" | \"review_and_merge\" | \"compare_tools\" | \"hand_off\" | \"inspect_artifact\".\n\
 6. Allowed `prop`: \"commit_ledger\" | \"branch_fork\" | \"cloud_vault\" | \"review_scroll\" | \"scale_balance\" | \"bridge_plank\".\n\
 7. Allowed `camera`: \"wide\" | \"medium\" | \"closeup\" | \"pan_right\" | \"push_in\".\n\
-8. Keep `cause` and `effect` concise (<= 6 words each) describing what causes what visually in that beat. Keep `note_point_ids`, `source_refs`, and complete causal `narration_sentences` intact so coverage checks pass.",
+8. Keep `cause` and `effect` concise (<= 6 words each) describing what causes what visually in that beat. Populate `speaker` (`\"kai\"` or `\"mira\"`) on each StoryBeat and matching `narration_speakers` array on `SceneSpec` so characters alternate dialogue naturally. Keep `note_point_ids`, `source_refs`, and complete causal `narration_sentences` intact so coverage checks pass.",
             story_theme_direction_note(&normalized_theme)
         )
     } else {
@@ -2372,6 +2396,7 @@ mod agy_resolution_tests {
                 note_point_ids: vec!["np-1".to_string()],
                 source_refs: vec!["transcript:s1".to_string()],
                 narration_sentences: vec!["Restoring force scales with displacement.".to_string()],
+                narration_speakers: vec![],
                 items: vec![SceneItem {
                     id: "it-1".to_string(),
                     badge: Some("Law".to_string()),
@@ -2415,6 +2440,7 @@ mod agy_resolution_tests {
             note_point_ids: vec!["np-1".to_string()],
             source_refs: vec!["src:1".to_string()],
             narration_sentences: vec!["Already explained clearly because it covers the core mechanism.".to_string()],
+            narration_speakers: vec![],
             items: vec![],
             visual: None,
             visual_layout: None,
@@ -2437,6 +2463,7 @@ mod agy_resolution_tests {
             note_point_ids: vec!["np-4".to_string()],
             source_refs: vec!["src:4".to_string()],
             narration_sentences: vec!["Git is open-source because the Linux community maintains it, while Microsoft owns GitHub.".to_string()],
+            narration_speakers: vec![],
             items: vec![],
             visual: None,
             visual_layout: None,

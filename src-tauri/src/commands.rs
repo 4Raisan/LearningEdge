@@ -118,6 +118,15 @@ pub async fn enqueue_configured(pool: &SqlitePool, data_dir: &std::path::Path, l
         if !settings.voice.trim().is_empty() {
             preset.narration_voice = settings.voice.trim().to_string();
         }
+        if !settings.character_voices.is_empty() {
+            for (speaker, voice_id) in settings.character_voices {
+                let key = speaker.trim().to_ascii_lowercase();
+                let val = voice_id.trim().to_string();
+                if !key.is_empty() && !val.is_empty() {
+                    preset.character_voices.insert(key, val);
+                }
+            }
+        }
         preset.verify_stage = notes.clone();
         preset.notes_stage = notes;
         preset.scene_plan_stage = video.clone();
@@ -475,6 +484,18 @@ pub async fn get_windows_voices() -> Result<Vec<String>, String> {
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn get_voice_catalog() -> Result<crate::models::VoiceCatalog, String> {
+    tokio::task::spawn_blocking(|| {
+        let windows_sapi =
+            crate::providers::narration::list_windows_voice_entries().unwrap_or_default();
+        let edge = crate::providers::edge_tts::list_edge_voice_entries().unwrap_or_default();
+        crate::models::VoiceCatalog { edge, windows_sapi }
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

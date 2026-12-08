@@ -10,6 +10,8 @@ export interface SentenceCue {
   text: string;
   start_ms: number;
   end_ms: number;
+  speaker?: string | null;
+  voice?: string | null;
 }
 
 export interface SceneItem {
@@ -97,6 +99,7 @@ export interface StoryActor {
   pose?: string;
   x_slot?: number | null;
   facing?: number | null;
+  voice?: string | null;
 }
 
 export interface StoryBeat {
@@ -109,6 +112,7 @@ export interface StoryBeat {
   camera: string;
   actors?: StoryActor[];
   plate_image_path?: string | null;
+  speaker?: string | null;
 }
 
 export interface StorySceneMeta {
@@ -129,6 +133,7 @@ export interface SceneSpec {
   note_point_ids: string[];
   source_refs: string[];
   narration_sentences: string[];
+  narration_speakers?: (string | null)[];
   items: SceneItem[];
   visual?: SceneVisual | null;
   visual_layout?: "split" | "hero" | "cards" | string | null;

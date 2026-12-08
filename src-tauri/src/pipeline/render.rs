@@ -7,12 +7,15 @@ use std::process::Command;
 
 use crate::db;
 use crate::models::{
-    LayoutMetrics, NoteVideoTrace, PipelineLogEntry, PresetConfig, ScenePlan, SceneSpec,
-    SentenceCue, TimeRangeMs, VerifiedNotes, VideoManifest, VideoSceneEntry,
+    LayoutMetrics, NarrationProviderKind, NoteVideoTrace, PipelineLogEntry, PresetConfig,
+    ScenePlan, SceneSpec, SentenceCue, TimeRangeMs, VerifiedNotes, VideoManifest, VideoSceneEntry,
 };
 use crate::pipeline::ingest::sha256_hex;
 use crate::pipeline::orchestrator::append_run_log;
-use crate::providers::narration::{concat_wav_files, pad_wav_to_duration, NarrationProvider};
+use crate::providers::edge_tts::{list_edge_voice_entries, resolve_dialogue_lines_for_scene};
+use crate::providers::narration::{
+    concat_wav_files, list_windows_voice_entries, pad_wav_to_duration, NarrationProvider,
+};
 use crate::providers::sfx::mix_scene_sfx;
 use crate::sidecars::ToolPaths;
 
@@ -405,6 +408,34 @@ pub struct RenderRunStats {
     pub reused_clip_count: usize,
 }
 
+pub fn compute_audio_cache_key(
+    scene: &SceneSpec,
+    scene_idx: usize,
+    scene_total: usize,
+    dialogue_lines: &[crate::models::DialogueLine],
+    preset: &PresetConfig,
+    fps: u32,
+) -> Result<(String, String)> {
+    let nar_input = serde_json::json!({
+        "scene_id": &scene.scene_id,
+        "scene_index": scene_idx,
+        "scene_total": scene_total,
+        "title": &scene.title,
+        "sentences": &scene.narration_sentences,
+        "dialogue_lines": dialogue_lines,
+        "voice": &preset.narration_voice,
+        "character_voices": &preset.character_voices,
+        "rate": preset.narration_rate,
+        "narration_provider": &preset.narration_provider,
+        "sfx_enabled": preset.sfx_enabled,
+        "narration_engine": "multi-voice-v2",
+        "model_config": &preset.scene_plan_stage,
+        "fps": fps,
+    });
+    let nar_hash = sha256_hex(serde_json::to_string(&nar_input)?.as_bytes());
+    Ok((format!("audio:{nar_hash}"), nar_hash))
+}
+
 pub async fn render_scene_plan_to_video(
     pool: &SqlitePool,
     tools: &ToolPaths,
@@ -468,24 +499,56 @@ pub async fn render_scene_plan_to_video(
     let scene_total = paginated_scenes.len().max(1);
     let mut prepared = Vec::with_capacity(paginated_scenes.len());
 
+    let is_sapi_mode = preset.narration_provider == NarrationProviderKind::WindowsSapi
+        || (preset.narration_provider == NarrationProviderKind::Auto && preset.offline_only);
+    let available_voices = tokio::task::spawn_blocking(move || {
+        if is_sapi_mode {
+            list_windows_voice_entries()
+        } else {
+            list_edge_voice_entries()
+        }
+    })
+    .await
+    .map_err(|e| anyhow!(e))
+    .and_then(|res| res)
+    .unwrap_or_else(|err| {
+        append_run_log(
+            output_dir,
+            PipelineLogEntry {
+                timestamp: db::now_rfc3339(),
+                level: "warn".to_string(),
+                stage: "narration_and_render".to_string(),
+                message: format!("Voice catalogue lookup failed ({err}); falling back loudly to verified baseline voices."),
+                command: None,
+                exit_code: None,
+                stderr: None,
+            },
+        );
+        Vec::new()
+    });
+
     // Phase A: Narration first & audio/clip cache lookup
     for (scene_idx, scene) in paginated_scenes.iter().enumerate() {
-        let nar_input = serde_json::json!({
-            "scene_id": &scene.scene_id,
-            "scene_index": scene_idx,
-            "scene_total": scene_total,
-            "title": &scene.title,
-            "sentences": &scene.narration_sentences,
-            "voice": &preset.narration_voice,
-            "rate": preset.narration_rate,
-            "narration_provider": &preset.narration_provider,
-            "sfx_enabled": preset.sfx_enabled,
-            "narration_engine": "edge-tts-sfx-v1",
-            "model_config": &preset.scene_plan_stage,
-            "fps": fps,
-        });
-        let nar_hash = sha256_hex(serde_json::to_string(&nar_input)?.as_bytes());
-        let audio_cache_key = format!("audio:{nar_hash}");
+        let (dialogue_lines, voice_warnings) =
+            resolve_dialogue_lines_for_scene(scene, preset, &available_voices, is_sapi_mode);
+        for warning in voice_warnings {
+            eprintln!("[Narration WARN] {warning}");
+            append_run_log(
+                output_dir,
+                PipelineLogEntry {
+                    timestamp: db::now_rfc3339(),
+                    level: "warn".to_string(),
+                    stage: "narration_and_render".to_string(),
+                    message: warning,
+                    command: None,
+                    exit_code: None,
+                    stderr: None,
+                },
+            );
+        }
+
+        let (audio_cache_key, nar_hash) =
+            compute_audio_cache_key(scene, scene_idx, scene_total, &dialogue_lines, preset, fps)?;
 
         let cached_audio = match db::get_scene_artifact(pool, &audio_cache_key).await? {
             Some((cached_path, dur_ms, fc, cues_json)) if Path::new(&cached_path).is_file() => {
@@ -502,12 +565,10 @@ pub async fn render_scene_plan_to_video(
             } else {
                 let target_wav = audio_dir.join(format!("{}_{}.wav", scene.scene_id, &nar_hash[..8]));
                 let synth = narration
-                    .synthesize_scene_with_context(
+                    .synthesize_dialogue_lines(
                         &scene.scene_id,
-                        scene_idx,
-                        &scene.narration_sentences,
+                        &dialogue_lines,
                         &target_wav,
-                        &preset.narration_voice,
                         preset.narration_rate,
                     )
                     .await?;
@@ -1082,5 +1143,52 @@ mod tests {
         assert!(msg.contains("fallback_stderr="), "missing fallback_stderr in: {msg}");
         assert!(msg.contains("streams=["), "missing streams summary in: {msg}");
         assert!(msg.contains("free_disk_bytes="), "missing free_disk_bytes in: {msg}");
+    }
+
+    #[test]
+    fn compute_audio_cache_key_changes_when_character_voice_changes() {
+        use crate::models::{DialogueLine, SceneTemplate};
+        let scene = SceneSpec {
+            scene_id: "sc-1".to_string(),
+            base_scene_id: "sc-1".to_string(),
+            part_index: 1,
+            part_total: 1,
+            title: "Dialogue".to_string(),
+            subtitle: None,
+            template: SceneTemplate::ConceptReveal,
+            note_point_ids: vec!["np-1".to_string()],
+            source_refs: vec!["src:1".to_string()],
+            narration_sentences: vec!["Line A".to_string(), "Line B".to_string()],
+            narration_speakers: vec![Some("kai".to_string()), Some("mira".to_string())],
+            items: vec![],
+            visual: None,
+            visual_layout: None,
+            footer_note: None,
+            story: None,
+        };
+        let mut preset = PresetConfig::creator_default();
+        let lines_a = vec![
+            DialogueLine {
+                sentence_index: 0,
+                text: "Line A".to_string(),
+                speaker: Some("kai".to_string()),
+                voice: "en-US-AndrewMultilingualNeural".to_string(),
+            },
+            DialogueLine {
+                sentence_index: 1,
+                text: "Line B".to_string(),
+                speaker: Some("mira".to_string()),
+                voice: "en-US-AvaMultilingualNeural".to_string(),
+            },
+        ];
+        let (key_1, _) = compute_audio_cache_key(&scene, 0, 1, &lines_a, &preset, 30).unwrap();
+
+        preset
+            .character_voices
+            .insert("kai".to_string(), "en-US-BrianMultilingualNeural".to_string());
+        let mut lines_b = lines_a.clone();
+        lines_b[0].voice = "en-US-BrianMultilingualNeural".to_string();
+        let (key_2, _) = compute_audio_cache_key(&scene, 0, 1, &lines_b, &preset, 30).unwrap();
+        assert_ne!(key_1, key_2);
     }
 }
